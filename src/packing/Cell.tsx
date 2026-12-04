@@ -27,7 +27,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { PackingRobot } from './PackingRobot'
 import MachineStation from './MachineStation'
 import Block from './StationBlock'
-import { handlePosition, machineCommand, TRAY_HEIGHT } from './machine'
+import {
+  buttonPad,
+  handlePosition,
+  machineCommand,
+  pushFraction,
+  START_BUTTON,
+  TRAY_HEIGHT,
+} from './machine'
 import { getPart } from './catalog'
 import { TABLE, type Frame, type Layout } from './model'
 
@@ -44,6 +51,7 @@ type Props = {
   resetView: number
   editable: boolean
   onOperate: () => void
+  onPush: (fraction: number) => void
   onMove: (object: DragObject, x: number, z: number) => void
 }
 
@@ -252,13 +260,17 @@ export default function Cell({
   pan,
   resetView,
   onOperate,
+  onPush,
   onMove,
 }: Props) {
   const cameraRef = useRef<PerspectiveCamera | null>(null)
   const part = getPart(layout.partId)
   const pickup = TABLE + part.restHeight
   const command = recording && frame.machine ? machineCommand(frame, layout, time) : null
-  const target = command?.target
+  const starting = frame.machine?.step === 'start'
+  const pressingPad = starting || frame.machine?.buttonDepth ? buttonPad(frame) : null
+  const target = command && starting ? START_BUTTON : command?.target
+  const pressDrag = useRef<{ id: number; y: number; from: number } | null>(null)
   const drag = useRef<{
     id: number
     object: DragObject
@@ -281,7 +293,7 @@ export default function Cell({
     return ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -height), new Vector3())
   }
   const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (drag.current) {
+    if (drag.current || pressDrag.current) {
       e.stopPropagation()
       return
     }
@@ -300,7 +312,10 @@ export default function Cell({
       const hit = project(e, target[1])
       if (hit && Math.hypot(hit.x - target[0], hit.z - target[2]) < 0.044) {
         e.stopPropagation()
-        onOperate()
+        if (starting && command?.atContact) {
+          pressDrag.current = { id: e.pointerId, y: e.clientY, from: pushFraction(frame) }
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } else onOperate()
         return
       }
     }
@@ -337,6 +352,7 @@ export default function Cell({
   }
   const endDrag = (e: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id === e.pointerId) drag.current = null
+    if (pressDrag.current?.id === e.pointerId) pressDrag.current = null
   }
   return (
     <div
@@ -346,6 +362,10 @@ export default function Cell({
       }
       onPointerDownCapture={down}
       onPointerMove={(e) => {
+        if (pressDrag.current?.id === e.pointerId) {
+          onPush(pressDrag.current.from + (e.clientY - pressDrag.current.y) / 60)
+          return
+        }
         if (drag.current?.id !== e.pointerId) return
         const { object, dx, dz, plane } = drag.current,
           p = project(e, plane)
@@ -401,6 +421,7 @@ export default function Cell({
             )}
           </group>
           <PackingRobot
+            highlightedPad={pressingPad ? (pressingPad.aligned ? pressingPad.side : 1) : undefined}
             tip={frame.tip}
             closed={frame.closed}
             yaw={frame.yaw}

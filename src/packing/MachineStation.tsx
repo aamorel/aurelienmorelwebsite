@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo } from 'react'
+import { Html } from '@react-three/drei'
 import Block from './StationBlock'
 import { CanvasTexture, SRGBColorSpace } from 'three'
 import {
@@ -6,6 +7,7 @@ import {
   DOOR_TRAVEL,
   RUN_SECONDS,
   START_BUTTON,
+  BUTTON_RADIUS,
   TRAY_HEIGHT,
   handlePosition,
 } from './machine'
@@ -92,7 +94,7 @@ const Fixture = memo(function Fixture() {
       </group>
       <Block
         at={[START_BUTTON[0], TABLE + 0.053, START_BUTTON[2]]}
-        size={[0.073, 0.085, 0.09]}
+        size={[0.083, 0.085, 0.095]}
         color="#526074"
       />
       <Legend
@@ -132,6 +134,8 @@ export default function MachineStation({
   const state = frame.machine!
   const sinceStart = state.startedAt === null ? -1 : time - state.startedAt
   const running = sinceStart >= 0 && sinceStart < RUN_SECONDS
+  const pushCue = state.step === 'start' || (state.buttonDepth ?? 0) > 0
+  const depth = state.buttonDepth ?? (sinceStart >= 0 && sinceStart < 0.28 ? 0.006 : 0)
   const [hx, hy, hz] = handlePosition(state.door)
   return (
     <>
@@ -164,20 +168,25 @@ export default function MachineStation({
           color="#384554"
         />
       ))}
-      <mesh
-        position={[
-          START_BUTTON[0],
-          START_BUTTON[1] - (sinceStart >= 0 && sinceStart < 0.28 ? 0.006 : 0),
-          START_BUTTON[2],
-        ]}
-      >
-        <cylinderGeometry args={[0.016, 0.017, 0.012, 24]} />
+      <mesh position={[START_BUTTON[0], TABLE + 0.099, START_BUTTON[2]]}>
+        <cylinderGeometry args={[BUTTON_RADIUS + 0.005, BUTTON_RADIUS + 0.006, 0.009, 32]} />
+        <meshStandardMaterial color="#27334a" metalness={0.3} />
+      </mesh>
+      <mesh position={[START_BUTTON[0], START_BUTTON[1] - 0.009 - depth, START_BUTTON[2]]}>
+        <cylinderGeometry args={[BUTTON_RADIUS, BUTTON_RADIUS, 0.018, 32]} />
         <meshStandardMaterial
-          color="#52ad7b"
+          color="#38b27b"
           emissive="#198259"
-          emissiveIntensity={running ? 0.95 : 0.14}
+          emissiveIntensity={pushCue || running ? 0.8 : 0.14}
         />
       </mesh>
+      {pushCue && (
+        <Html position={START_BUTTON} style={{ pointerEvents: 'none' }} zIndexRange={[2, 1]}>
+          <span className="start-callout" aria-hidden="true">
+            START
+          </span>
+        </Html>
+      )}
       <Block at={[0.333, TABLE + 0.12, -0.07]} size={[0.02, 0.1, 0.02]} color="#344052" />
       <mesh position={[0.333, TABLE + 0.182, -0.07]}>
         <cylinderGeometry args={[0.015, 0.015, 0.043, 20]} />

@@ -11,6 +11,7 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 import { solveArm } from './kinematics'
+import { jawSpacing, PAD_INSET, PAD_CENTER_Y, PAD_SIZE } from './gripper'
 import type { Point } from './model'
 type Ring = [height: number, xRadius: number, zRadius: number, zOffset?: number]
 
@@ -238,12 +239,13 @@ function ArmLink({ start, end, lower }: { start: Vector3; end: Vector3; lower?: 
   )
 }
 
-function Gripper({ tip, yaw, closed, contactHalfWidth }: PackingRobotProps) {
-  const separation = closed
-    ? contactHalfWidth === undefined
-      ? 0.026
-      : contactHalfWidth + 0.0125
-    : 0.056
+const tipHighlight = new MeshStandardMaterial({
+  color: '#ffac35',
+  emissive: '#ad5b0d',
+  emissiveIntensity: 0.35,
+})
+function Gripper({ tip, yaw, closed, contactHalfWidth, highlightedPad }: PackingRobotProps) {
+  const separation = jawSpacing(closed, contactHalfWidth)
   return (
     <group position={tip} rotation={[0, yaw, 0]}>
       <Piece
@@ -271,9 +273,9 @@ function Gripper({ tip, yaw, closed, contactHalfWidth }: PackingRobotProps) {
         <group key={side} position={[side * separation, 0, 0]}>
           <Piece position={[0, 0.037, 0]} scale={[0.014, 0.059, 0.027]} material={titanium} />
           <Piece
-            position={[-side * 0.004, 0.009, 0]}
-            scale={[0.017, 0.037, 0.025]}
-            material={rubber}
+            position={[-side * PAD_INSET, PAD_CENTER_Y, 0]}
+            scale={PAD_SIZE}
+            material={highlightedPad === side ? tipHighlight : rubber}
           />
         </group>
       ))}
@@ -281,7 +283,13 @@ function Gripper({ tip, yaw, closed, contactHalfWidth }: PackingRobotProps) {
   )
 }
 
-type PackingRobotProps = { tip: Point; yaw: number; closed: boolean; contactHalfWidth?: number }
+type PackingRobotProps = {
+  tip: Point
+  yaw: number
+  closed: boolean
+  contactHalfWidth?: number
+  highlightedPad?: number
+}
 const restingTip: Point = [0.26, 0.93, -0.19]
 
 const Arm = memo(function Arm({
@@ -290,6 +298,7 @@ const Arm = memo(function Arm({
   closed,
   side,
   contactHalfWidth,
+  highlightedPad,
 }: PackingRobotProps & { side: number }) {
   const [x, y, z] = tip
   const { shoulder, elbow, wrist } = useMemo(() => solveArm([x, y, z], side), [x, y, z, side])
@@ -336,7 +345,13 @@ const Arm = memo(function Arm({
         scale={[0.037, 0.037, 0.037]}
         material={joint}
       />
-      <Gripper tip={tip} yaw={yaw} closed={closed} contactHalfWidth={contactHalfWidth} />
+      <Gripper
+        tip={tip}
+        yaw={yaw}
+        closed={closed}
+        contactHalfWidth={contactHalfWidth}
+        highlightedPad={highlightedPad}
+      />
     </group>
   )
 })

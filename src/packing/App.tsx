@@ -29,6 +29,7 @@ import { Icon } from './marks'
 import MachineCycle from './MachineCycle'
 import {
   approach,
+  buttonPad,
   contactMachine,
   DOOR_TRAVEL,
   CHAMBER,
@@ -37,6 +38,7 @@ import {
   MACHINE_SAMPLE,
   machineCommand,
   moveMachineTool,
+  pushHeight,
 } from './machine'
 
 const Cell = lazy(() => import('./Cell'))
@@ -61,6 +63,7 @@ const Trace = memo(function Trace({ take }: { take: Take }) {
 })
 
 const sceneNames = { packing: 'Packing cell', machine: 'Machine tending' }
+const scenes: Scene[] = ['packing', 'machine']
 const sceneSamples = { packing: SAMPLES, machine: [MACHINE_SAMPLE] }
 type SceneBookmark = { selected: string; draft?: Layout }
 
@@ -73,6 +76,7 @@ export default function App() {
       key={scene}
       scene={scene}
       recordings={recordings}
+      focusScene={Object.keys(bookmarks.current).length > 0}
       bookmark={bookmarks.current[scene]}
       switchScene={(next, bookmark) => {
         bookmarks.current[scene] = bookmark
@@ -85,11 +89,13 @@ export default function App() {
 function Workspace({
   scene,
   recordings,
+  focusScene,
   bookmark,
   switchScene,
 }: {
   scene: Scene
   recordings: ReturnType<typeof useRecordings>
+  focusScene: boolean
   bookmark?: SceneBookmark
   switchScene: (next: Scene, bookmark: SceneBookmark) => void
 }) {
@@ -133,6 +139,11 @@ function Workspace({
   const part = getPart(layoutShown.partId)
   const pickup = TABLE + part.restHeight
   const capture = useMemo(() => grasp(take), [take])
+  const startPress = useMemo(
+    () =>
+      machine ? take.frames.find((f) => f.machine?.startedAt != null)?.machine?.startedAt : null,
+    [machine, take],
+  )
   useEffect(() => {
     document.title = sceneNames[scene] + ' · Motion Lab'
   }, [scene])
@@ -158,17 +169,27 @@ function Workspace({
         const [x, y, z] = goal.current
         const distance = Math.hypot(x - f.tip[0], y - f.tip[1], z - f.tip[2])
         if (distance > 0.00001) {
-          const u = Math.min(1, (0.75 * Math.min(dt, 0.08)) / distance)
+          const pressing =
+            f.machine?.step === 'start' &&
+            buttonPad(f).aligned &&
+            f.tip[1] <= pushHeight(0) + 0.002 &&
+            y < f.tip[1]
+          const speed = pressing ? 0.045 : f.machine?.buttonDepth ? 0.065 : 0.75
+          const u = Math.min(1, (speed * Math.min(dt, 0.08)) / distance)
           const next: Point = [
             f.tip[0] + u * (x - f.tip[0]),
             f.tip[1] + u * (y - f.tip[1]),
             f.tip[2] + u * (z - f.tip[2]),
           ]
-          write(
-            machine
-              ? moveMachineTool(f, next, f.yaw, layout)
-              : moveTool(f, next, f.yaw, layout.partId),
-          )
+          const t = (performance.now() - began.current) / 1000
+          const moved = machine
+            ? moveMachineTool(f, next, f.yaw, layout, t)
+            : moveTool(f, next, f.yaw, layout.partId)
+          write(moved, t)
+          if (f.machine?.step === 'start' && moved.machine?.step === 'running') {
+            waypoints.current = []
+            goal.current = [moved.tip[0], pushHeight(0) + 0.035, moved.tip[2]]
+          }
         } else if (waypoints.current.length) {
           goal.current = waypoints.current.shift()!
         } else {
@@ -295,6 +316,12 @@ function Workspace({
     setGuidedMove(false)
     goal.current = [goal.current[0], y, goal.current[2]]
   }
+  function pushButton(fraction: number) {
+    const f = liveRef.current
+    if (f.machine?.step !== 'start' || guidedMove || !machineCommand(f, layout, f.t)?.atContact)
+      return
+    goal.current = [f.tip[0], pushHeight(fraction), f.tip[2]]
+  }
   function operateMachine() {
     const f = liveRef.current
     const t = (performance.now() - began.current) / 1000
@@ -307,13 +334,10 @@ function Workspace({
       waypoints.current = points.slice(1)
       if (f.yaw !== command.yaw) write(moveMachineTool(f, f.tip, command.yaw, layout), t)
       setGuidedMove(true)
-    } else {
+    } else if (f.machine!.step !== 'start') {
       const next = contactMachine(f, layout, t)
       write(next, t)
-      goal.current =
-        next.machine!.step === 'running'
-          ? [next.tip[0], next.tip[1] + 0.055, next.tip[2]]
-          : next.tip
+      goal.current = next.tip
     }
   }
   function goCompare() {
@@ -359,43 +383,45 @@ function Workspace({
         </div>
       </header>
       <main>
-        <div className="title-row">
+        <div className={'title-row' + (tab === 'workcell' ? ' scene-header' : '')}>
           <div className="eyebrow">
             <span className="swatches" aria-hidden="true">
               <i />
               <i />
               <i />
             </span>{' '}
-            [ Robotics prototype ]
+            {tab === 'workcell' ? 'Choose scene' : '[ Robotics prototype ]'}
           </div>
-          <h1 aria-label={tab === 'workcell' ? sceneNames[scene] : 'Grasp comparison'}>
-            {tab === 'workcell' ? (
-              <label className="scene-switch">
-                {sceneNames[scene]} <Icon name="chevron" size={19} />
-                <select
-                  aria-label="Workcell scene"
-                  title={recording ? 'Finish recording to switch scenes' : 'Switch scene'}
-                  disabled={recording}
-                  value={scene}
-                  onChange={(e) =>
-                    switchScene(e.target.value as Scene, {
-                      selected,
-                      draft: changed ? layout : undefined,
-                    })
-                  }
-                >
-                  <option value="packing">Packing cell</option>
-                  <option value="machine">Machine tending</option>
-                </select>
-              </label>
-            ) : (
-              'Grasp comparison'
-            )}
-          </h1>
+          {tab === 'workcell' ? (
+            <div className="scene-heading">
+              <h1 className="screen-reader-only">{sceneNames[scene]}</h1>
+              <div className="scene-choices" role="group" aria-label="Workcell scene">
+                {scenes.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    aria-pressed={option === scene}
+                    autoFocus={focusScene && option === scene}
+                    disabled={recording}
+                    title={recording ? 'Finish recording to switch scenes' : undefined}
+                    onClick={() =>
+                      option !== scene &&
+                      switchScene(option, { selected, draft: changed ? layout : undefined })
+                    }
+                  >
+                    <Icon name={option} size={19} />
+                    {sceneNames[option]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <h1>Grasp comparison</h1>
+          )}
           <p>
             {tab === 'workcell'
               ? machine
-                ? 'Load the inspection chamber, run a five-second cycle, and unload the part.'
+                ? 'Load the chamber, push Start with a gripper tip, then unload after five seconds.'
                 : 'Guide a G1-style manipulator through a pick-and-place cycle.'
               : 'Compare two gripper poses at contact, in world or part coordinates.'}
           </p>
@@ -445,6 +471,7 @@ function Workspace({
                     recording={recording}
                     editable={!recording && !playing && time === 0}
                     onOperate={operateMachine}
+                    onPush={pushButton}
                     onMove={(object, x, z) => {
                       if (object === 'tool') {
                         if (recording) aim(x, z)
@@ -465,17 +492,19 @@ function Workspace({
                 </div>
                 {camera === 'wrist' && <div className="reticle" aria-hidden="true" />}
                 <div className="hud bottom-right">
-                  {frame.machine?.onHandle
-                    ? 'Handle held'
-                    : frame.machine?.step === 'done'
-                      ? 'Part unloaded'
-                      : frame.holding
-                        ? 'Part held'
-                        : frame.packed
-                          ? 'Part packed'
-                          : frame.closed
-                            ? 'Jaws closed'
-                            : 'Jaws open'}
+                  {frame.machine?.buttonDepth
+                    ? 'START travel · ' + Math.round(frame.machine.buttonDepth * 1000) + ' mm'
+                    : frame.machine?.onHandle
+                      ? 'Handle held'
+                      : frame.machine?.step === 'done'
+                        ? 'Part unloaded'
+                        : frame.holding
+                          ? 'Part held'
+                          : frame.packed
+                            ? 'Part packed'
+                            : frame.closed
+                              ? 'Jaws closed'
+                              : 'Jaws open'}
                 </div>
               </div>
               {machine && (
@@ -488,6 +517,7 @@ function Workspace({
                   take={edit ? undefined : take}
                   seek={seek}
                   act={operateMachine}
+                  push={pushButton}
                 />
               )}
               {camera === 'cell' && (
@@ -516,7 +546,9 @@ function Workspace({
                       ? machine
                         ? frame.machine?.onHandle
                           ? 'Drag the handle along its rail'
-                          : 'Click the ring or drag to guide'
+                          : frame.machine?.step === 'start'
+                            ? 'Drag down on START to press'
+                            : 'Click the ring or drag to guide'
                         : 'Drag to guide the gripper'
                       : viewTool === 'pan'
                         ? 'Drag to pan'
@@ -615,6 +647,12 @@ function Workspace({
                             Jump to grasp
                           </button>
                         )}
+                        {startPress != null && (
+                          <button onClick={() => seek(startPress)}>
+                            <i className="event-mark" />
+                            Jump to Start press
+                          </button>
+                        )}
                       </div>
                     </>
                   )}
@@ -635,9 +673,11 @@ function Workspace({
                     <p>
                       {viewTool !== 'guide'
                         ? 'Move the camera, then select Guide tool to resume steering.'
-                        : machine
-                          ? 'Click the ring to reach, then click again to interact. Drag a held handle along its rail, or use the controls beneath the cell.'
-                          : 'Click or drag on the work surface to move the gripper.'}
+                        : live.machine?.step === 'start'
+                          ? 'Align the amber fingertip over the green START button, then push down. The cycle starts at full travel.'
+                          : machine
+                            ? 'Click the ring to reach, then click again to interact. Drag a held handle along its rail, or use the controls beneath the cell.'
+                            : 'Click or drag on the work surface to move the gripper.'}
                     </p>
                     {!machine && (
                       <div className="two-buttons">
@@ -680,16 +720,17 @@ function Workspace({
                         disabled={live.machine?.onHandle}
                         max="180"
                         value={degrees(live.yaw)}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const f = liveRef.current
+                          const yaw = (+e.target.value * Math.PI) / 180
+                          const t = (performance.now() - began.current) / 1000
                           write(
-                            moveTool(
-                              liveRef.current,
-                              liveRef.current.tip,
-                              (+e.target.value * Math.PI) / 180,
-                              layout.partId,
-                            ),
+                            machine
+                              ? moveMachineTool(f, f.tip, yaw, layout, t)
+                              : moveTool(f, f.tip, yaw, layout.partId),
+                            t,
                           )
-                        }
+                        }}
                       />
                     </label>
                     {!machine && (

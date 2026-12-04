@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
-  chevron: <path d="m6 9 6 6 6-6" />,
+  packing: <path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10m-5-17 9 5" />,
+  machine: (
+    <>
+      <path d="M3 4h18v15H3zM6 7h8v7H6zM5 19v2m14-2v2m-2-8h1" />
+      <circle cx="17.5" cy="8" r="1" />
+    </>
+  ),
   slide: <path d="M3 12h18m-5-5 5 5-5 5M8 7l-5 5 5 5" />,
   trash: <path d="M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7" />,
   lab: (

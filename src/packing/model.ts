@@ -21,6 +21,7 @@ export type MachineState = {
   door: number
   onHandle: boolean
   startedAt: number | null
+  buttonDepth?: number
 }
 export type Frame = {
   t: number
@@ -65,7 +66,13 @@ export function startFrame(layout: Layout): Frame {
     part: [layout.part[0], TABLE + getPart(layout.partId).restHeight, layout.part[1]],
     partYaw: layout.angle,
     ...(layout.scene === 'machine' && {
-      machine: { step: 'open', door: 0, onHandle: false, startedAt: null } as MachineState,
+      machine: {
+        step: 'open',
+        door: 0,
+        onHandle: false,
+        startedAt: null,
+        buttonDepth: 0,
+      } as MachineState,
     }),
   }
 }
@@ -135,7 +142,16 @@ export function atTime(frames: Frame[], t: number): Frame {
     part: a.holding === b.holding ? mixPoint(a.part, b.part, u) : a.part,
     partYaw: mixAngle(a.partYaw, b.partYaw, u),
     ...(a.machine &&
-      b.machine && { machine: { ...a.machine, door: mix(a.machine.door, b.machine.door, u) } }),
+      b.machine && {
+        machine: {
+          ...a.machine,
+          door: mix(a.machine.door, b.machine.door, u),
+          ...(a.machine.buttonDepth !== undefined &&
+            b.machine.buttonDepth !== undefined && {
+              buttonDepth: mix(a.machine.buttonDepth, b.machine.buttonDepth, u),
+            }),
+        },
+      }),
   }
 }
 

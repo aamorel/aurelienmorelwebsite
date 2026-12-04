@@ -1,4 +1,5 @@
 import { getPart } from './catalog'
+import { PAD_BOTTOM, padOffset } from './gripper'
 import {
   bound,
   HIGH,
@@ -24,7 +25,31 @@ export const RUN_SECONDS = 5
 export const CHAMBER = { x: 0.075, z: 0.014, floor: TABLE + 0.035 }
 export const DOOR_TRAVEL = 0.168
 export const TRAY_HEIGHT = 0.012
-export const START_BUTTON: Point = [0.275, TABLE + 0.105, 0.17]
+// Top face of the unpressed cap. Travel and approach clearance are in metres.
+export const START_BUTTON: Point = [0.275, TABLE + 0.122, 0.17]
+export const BUTTON_RADIUS = 0.021
+export const BUTTON_TRAVEL = 0.012
+const hoverGap = 0.018
+const contactRadius = BUTTON_RADIUS - 0.006
+
+export function pushHeight(fraction: number) {
+  return (
+    START_BUTTON[1] - PAD_BOTTOM + hoverGap - bound(fraction, 0, 1) * (hoverGap + BUTTON_TRAVEL)
+  )
+}
+
+export function pushFraction(frame: Frame) {
+  return bound((pushHeight(0) - frame.tip[1]) / (hoverGap + BUTTON_TRAVEL), 0, 1)
+}
+
+export function buttonPad(frame: Frame) {
+  const [dx, , dz] = padOffset(1, frame.yaw, frame.closed)
+  const x = START_BUTTON[0] - frame.tip[0],
+    z = START_BUTTON[2] - frame.tip[2]
+  const side = x * dx + z * dz >= 0 ? 1 : -1
+  const aligned = Math.hypot(x - side * dx, z - side * dz) <= contactRadius
+  return { side, aligned, height: frame.tip[1] + PAD_BOTTOM }
+}
 
 export function handlePosition(door: number): Point {
   return [CHAMBER.x + door * DOOR_TRAVEL, TABLE + 0.148, CHAMBER.z + 0.04]
@@ -42,7 +67,7 @@ export const machineInstructions = {
   pick: 'Grasp the incoming part',
   load: 'Load the chamber',
   close: 'Close the machine door',
-  start: 'Press the start button',
+  start: 'Press START with one gripper tip',
   running: 'Machine running',
   reopen: 'Open the machine door',
   retrieve: 'Retrieve the finished part',
@@ -97,11 +122,16 @@ export function machineCommand(frame: Frame, layout: Layout, time: number) {
       contact = chamber ? 'Release in chamber' : 'Release on tray'
       break
     }
-    case 'start':
-      target = START_BUTTON
-      reach = 'Reach start button'
-      contact = 'Press Start'
-      break
+    case 'start': {
+      const pad = buttonPad(frame)
+      const atContact =
+        pad.aligned &&
+        pad.height <= START_BUTTON[1] + hoverGap + 0.001 &&
+        pad.height >= START_BUTTON[1] - (state.buttonDepth ?? 0) - 0.001
+      const [dx] = padOffset(1, 0, frame.closed)
+      const target: Point = [START_BUTTON[0] - dx, pushHeight(0), START_BUTTON[2]]
+      return { target, yaw: 0, atContact, label: 'Align fingertip' }
+    }
     default:
       return null
   }
@@ -112,9 +142,38 @@ export function machineCommand(frame: Frame, layout: Layout, time: number) {
 }
 
 // The held handle constrains the wrist to the rail. Reaching the stop releases it.
-export function moveMachineTool(frame: Frame, position: Point, yaw: number, layout: Layout) {
+export function moveMachineTool(
+  frame: Frame,
+  position: Point,
+  yaw: number,
+  layout: Layout,
+  time = frame.t,
+): Frame {
   const state = frame.machine!
-  if (!state.onHandle) return moveTool(frame, position, yaw, layout.partId)
+  if (!state.onHandle) {
+    const next = moveTool(frame, position, yaw, layout.partId)
+    if (state.step !== 'start' && state.step !== 'running') return next
+    const before = buttonPad(frame),
+      after = buttonPad(next)
+    const surface = START_BUTTON[1] - (state.buttonDepth ?? 0)
+    // Entering from the side or moving below the cap cannot push its top face.
+    const above =
+      before.aligned &&
+      after.aligned &&
+      before.side === after.side &&
+      before.height >= surface - 0.00001
+    const depth = above ? bound(START_BUTTON[1] - after.height, 0, BUTTON_TRAVEL) : 0
+    if (depth >= BUTTON_TRAVEL - 0.000001) {
+      next.tip[1] = pushHeight(1)
+      if (state.step === 'start' && after.height < before.height) {
+        return {
+          ...next,
+          machine: { ...state, buttonDepth: BUTTON_TRAVEL, startedAt: time, step: 'running' },
+        }
+      }
+    }
+    return { ...next, machine: { ...state, buttonDepth: depth } }
+  }
   const door = bound((position[0] - CHAMBER.x) / DOOR_TRAVEL, 0, 1)
   const closing = state.step === 'close'
   const arrived = closing ? door < 0.001 : door > 0.999
@@ -146,13 +205,6 @@ export function contactMachine(frame: Frame, layout: Layout, time: number): Fram
       tip: handlePosition(state.door),
       closed: true,
       machine: { ...state, step, onHandle: true },
-    }
-  }
-  if (step === 'start') {
-    return {
-      ...frame,
-      tip: [START_BUTTON[0], START_BUTTON[1] - 0.006, START_BUTTON[2]],
-      machine: { ...state, step: 'running', startedAt: time },
     }
   }
   if (step === 'pick' || step === 'retrieve') {
@@ -188,9 +240,10 @@ function referenceCycle(): Take {
     frame = { ...next, t }
     frames.push(frame)
   }
-  function move(point: Point, yaw: number) {
+  function move(point: Point, yaw: number, travelTime?: number) {
     const distance = Math.hypot(...point.map((n, i) => n - frame.tip[i]))
-    add(moveMachineTool(frame, point, yaw, layout), frame.t + Math.max(0.1, distance / 0.42))
+    const t = frame.t + (travelTime ?? Math.max(0.1, distance / 0.42))
+    add(moveMachineTool(frame, point, yaw, layout, t), t)
   }
   for (const step of [
     'open',
@@ -206,9 +259,18 @@ function referenceCycle(): Take {
     const cmd = machineCommand(frame, layout, frame.t)!
     for (const point of approach(cmd.target, frame.tip)) move(point, cmd.yaw)
     const t = frame.t + 0.18
+    if (step === 'start') {
+      add(frame, t)
+      const [x, , z] = frame.tip
+      move([x, START_BUTTON[1] - PAD_BOTTOM, z], frame.yaw, 0.36)
+      move([x, pushHeight(1), z], frame.yaw, 0.42)
+      add(frame, frame.t + 0.18)
+      move([x, START_BUTTON[1] - PAD_BOTTOM, z], frame.yaw, 0.22)
+      move([x, pushHeight(0) + 0.035, z], frame.yaw)
+      continue
+    }
     add(contactMachine(frame, layout, t), t)
     if (frame.machine!.onHandle) move(handlePosition(Number(step !== 'close')), 0)
-    if (step === 'start') move([frame.tip[0], frame.tip[1] + 0.055, frame.tip[2]], frame.yaw)
   }
   for (const point of approach(HOME, frame.tip)) move(point, 0)
   return { id: 'machine-cycle', name: 'Reference cycle', sample: true, layout, frames }

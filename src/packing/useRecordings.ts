@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { machineSteps, type MachineState, type Take } from './model'
+import { BUTTON_TRAVEL } from './machine'
 
 const key = 'packing-cell.takes.v1'
 const vec = (v: unknown, n: number) =>
@@ -12,6 +13,10 @@ function validMachine(state: MachineState | undefined, t: number) {
     state.door >= 0 &&
     state.door <= 1 &&
     typeof state.onHandle === 'boolean' &&
+    (state.buttonDepth === undefined ||
+      (Number.isFinite(state.buttonDepth) &&
+        state.buttonDepth >= 0 &&
+        state.buttonDepth <= BUTTON_TRAVEL)) &&
     (state.startedAt === null ||
       (Number.isFinite(state.startedAt) && state.startedAt >= 0 && state.startedAt <= t))
   )

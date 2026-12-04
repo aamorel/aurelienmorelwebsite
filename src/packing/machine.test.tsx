@@ -1,7 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
-import { atTime, duration, shiftedLayout, startFrame, type Take } from './model'
+import {
+  atTime,
+  duration,
+  shiftedLayout,
+  startFrame,
+  type Frame,
+  type Take,
+  type Point,
+} from './model'
+import { padOffset, PAD_BOTTOM } from './gripper'
 import {
   contactMachine,
   handlePosition,
@@ -11,6 +20,8 @@ import {
   machineStep,
   moveMachineTool,
   START_BUTTON,
+  BUTTON_TRAVEL,
+  pushHeight,
 } from './machine'
 
 vi.mock('./Cell', () => ({ default: () => null }))
@@ -48,14 +59,53 @@ it('requires contact with the handle, follows its rail, and keeps the door locke
   expect(atTime(recording, duration(MACHINE_SAMPLE)).machine?.step).toBe('done')
 })
 
+it('requires a downward fingertip stroke on the cap and records partial presses', () => {
+  const ready = MACHINE_SAMPLE.frames.find((f) => f.machine?.step === 'start')!
+  const move = (f: Frame, p: Point, yaw = f.yaw) => moveMachineTool(f, p, yaw, MACHINE_LAYOUT, 9)
+  const [x, , z] = START_BUTTON
+  for (const [side, yaw] of [
+    [1, 0],
+    [-1, Math.PI / 2],
+  ]) {
+    const [dx, , dz] = padOffset(side, yaw, false)
+    const over: Point = [x - dx, pushHeight(0), z - dz]
+    const aligned = move(ready, over, yaw)
+    expect(contactMachine(aligned, MACHINE_LAYOUT, 9)).toBe(aligned)
+    const halfway = move(aligned, [
+      over[0],
+      START_BUTTON[1] - PAD_BOTTOM - BUTTON_TRAVEL / 2,
+      over[2],
+    ])
+    expect(halfway.machine?.step).toBe('start')
+    expect(halfway.machine?.buttonDepth).toBeCloseTo(BUTTON_TRAVEL / 2)
+    const interpolated = atTime(
+      [
+        { ...aligned, t: 1 },
+        { ...halfway, t: 2 },
+      ],
+      1.5,
+    )
+    expect(interpolated.machine?.buttonDepth).toBeCloseTo(BUTTON_TRAVEL / 4)
+    expect(move(halfway, over).machine?.buttonDepth).toBe(0)
+    const pressed = move(halfway, [over[0], pushHeight(1), over[2]])
+    expect(pressed.machine).toMatchObject({
+      step: 'running',
+      startedAt: 9,
+      buttonDepth: BUTTON_TRAVEL,
+    })
+    // A lateral entry below the button and a descent centered in the jaw gap both miss.
+    const away = move(ready, [x, pushHeight(0), z])
+    const betweenJaws = move(away, [x, pushHeight(1), z])
+    expect(betweenJaws.machine?.step).toBe('start')
+    expect(move(betweenJaws, [over[0], pushHeight(1), over[2]], yaw).machine?.step).toBe('start')
+  }
+})
+
 it('records and reloads a complete cycle in its edited scene with independently seekable phases', () => {
   vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
   const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms))
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-  const select = (value: string) =>
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workcell scene' }), {
-      target: { value },
-    })
+  const select = (value: string) => click(value === 'packing' ? 'Packing cell' : 'Machine tending')
   const cycle = () => within(screen.getByRole('region', { name: 'Machine cycle' }))
   function reach(name: string) {
     click(name)
@@ -71,9 +121,9 @@ it('records and reloads a complete cycle in its edited scene with independently 
   select('machine')
   expect(screen.getByText('Ready to record in this layout.')).toBeTruthy()
   click('Record demo')
-  expect(
-    (screen.getByRole('combobox', { name: 'Workcell scene' }) as HTMLSelectElement).disabled,
-  ).toBe(true)
+  expect((screen.getByRole('button', { name: 'Packing cell' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  )
   reach('Reach door handle')
   click('Grip handle')
   reach('Slide door open')
@@ -84,9 +134,13 @@ it('records and reloads a complete cycle in its edited scene with independently 
   reach('Reach door handle')
   click('Grip handle')
   reach('Slide door closed')
-  reach('Reach start button')
-  click('Press Start')
-  advance(4800)
+  reach('Align fingertip')
+  const push = cycle().getByRole('slider', { name: 'Fingertip push' })
+  fireEvent.change(push, { target: { value: '80' } })
+  advance(1000)
+  expect(cycle().getByText('Drag down on START, or slide to push.')).toBeTruthy()
+  fireEvent.change(push, { target: { value: '100' } })
+  advance(5000)
   expect(cycle().getByText('Machine running')).toBeTruthy()
   expect(cycle().queryByRole('button')).toBeNull()
   advance(250)
@@ -103,6 +157,9 @@ it('records and reloads a complete cycle in its edited scene with independently 
   expect(saved.layout).toMatchObject({ scene: 'machine', partId: 'pipe-elbow', angle: Math.PI / 6 })
   expect(saved.frames[saved.frames.length - 1].machine?.step).toBe('done')
   const start = saved.frames.find((f) => f.machine?.step === 'running')!.t
+  click('Jump to Start press')
+  expect(screen.getByText('START travel · 12 mm')).toBeTruthy()
+  expect(cycle().getByText('5.0 s')).toBeTruthy()
   fireEvent.change(screen.getByRole('slider', { name: 'Replay position' }), {
     target: { value: start + 2.5 },
   })
