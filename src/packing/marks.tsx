@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
+  trash: <path d="M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7" />,
   lab: (
     <>
       <path d="M3 16v-6l6-6 4 4-6 6v3m14-1v-6l-6-6-3 3m6 11v-4l-3-3M2 21h7m6 0h7" />

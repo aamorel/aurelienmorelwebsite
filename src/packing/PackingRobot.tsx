@@ -10,7 +10,8 @@ import {
 } from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
-type Point = [number, number, number]
+import { solveArm } from './kinematics'
+import type { Point } from './model'
 type Ring = [height: number, xRadius: number, zRadius: number, zOffset?: number]
 
 const alloy = new MeshStandardMaterial({ color: '#b7c3ca', metalness: 0.53, roughness: 0.36 })
@@ -220,27 +221,6 @@ const Body = memo(function Body() {
   )
 })
 
-const shoulders = {
-  left: new Vector3(0.2, 1.3, -0.36),
-  right: new Vector3(-0.2, 1.3, -0.36),
-}
-
-function elbowPosition(shoulder: Vector3, wrist: Vector3, side: number) {
-  const reach = wrist.clone().sub(shoulder)
-  const distance = Math.max(0.001, reach.length())
-  reach.divideScalar(distance)
-  const pole = side < 0 ? new Vector3(-1, -0.4, -0.22) : new Vector3(0.47, -0.95, -0.65)
-  pole.addScaledVector(reach, -pole.dot(reach)).normalize()
-  const upper = 0.38,
-    lower = 0.44
-  const along = Math.max(
-    -upper,
-    Math.min(upper, (upper * upper - lower * lower + distance * distance) / (2 * distance)),
-  )
-  const bend = Math.sqrt(Math.max(0, upper * upper - along * along))
-  return shoulder.clone().addScaledVector(reach, along).addScaledVector(pole, bend)
-}
-
 function ArmLink({ start, end, lower }: { start: Vector3; end: Vector3; lower?: boolean }) {
   const delta = end.clone().sub(start)
   const length = delta.length()
@@ -258,8 +238,12 @@ function ArmLink({ start, end, lower }: { start: Vector3; end: Vector3; lower?: 
   )
 }
 
-function Gripper({ tip, yaw, closed }: PackingRobotProps) {
-  const separation = closed ? 0.026 : 0.056
+function Gripper({ tip, yaw, closed, contactHalfWidth }: PackingRobotProps) {
+  const separation = closed
+    ? contactHalfWidth === undefined
+      ? 0.026
+      : contactHalfWidth + 0.0125
+    : 0.056
   return (
     <group position={tip} rotation={[0, yaw, 0]}>
       <Piece
@@ -297,14 +281,18 @@ function Gripper({ tip, yaw, closed }: PackingRobotProps) {
   )
 }
 
-type PackingRobotProps = { tip: Point; yaw: number; closed: boolean }
+type PackingRobotProps = { tip: Point; yaw: number; closed: boolean; contactHalfWidth?: number }
 const restingTip: Point = [0.26, 0.93, -0.19]
 
-const Arm = memo(function Arm({ tip, yaw, closed, side }: PackingRobotProps & { side: number }) {
+const Arm = memo(function Arm({
+  tip,
+  yaw,
+  closed,
+  side,
+  contactHalfWidth,
+}: PackingRobotProps & { side: number }) {
   const [x, y, z] = tip
-  const shoulder = side < 0 ? shoulders.right : shoulders.left
-  const wrist = useMemo(() => new Vector3(x, y + 0.13, z), [x, y, z])
-  const elbow = useMemo(() => elbowPosition(shoulder, wrist, side), [shoulder, wrist, side])
+  const { shoulder, elbow, wrist } = useMemo(() => solveArm([x, y, z], side), [x, y, z, side])
   return (
     <group>
       <group position={shoulder}>
@@ -348,7 +336,7 @@ const Arm = memo(function Arm({ tip, yaw, closed, side }: PackingRobotProps & { 
         scale={[0.037, 0.037, 0.037]}
         material={joint}
       />
-      <Gripper tip={tip} yaw={yaw} closed={closed} />
+      <Gripper tip={tip} yaw={yaw} closed={closed} contactHalfWidth={contactHalfWidth} />
     </group>
   )
 })

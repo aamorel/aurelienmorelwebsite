@@ -1,18 +1,29 @@
+import { getPart } from './catalog'
 import { useState } from 'react'
 import { alignedGrasp, degrees, grasp, turn, type Take } from './model'
 
-function Part({ x, z, angle }: { x: number; z: number; angle: number }) {
+function Part({
+  x,
+  z,
+  angle,
+  outline,
+  overlay,
+}: {
+  x: number
+  z: number
+  angle: number
+  outline: string
+  overlay: boolean
+}) {
   return (
-    <g
-      transform={`translate(${x} ${z}) rotate(${(-angle * 180) / Math.PI}) scale(1 -1)`}
-      fill="#d9dde1"
-      stroke="#9299a6"
+    <path
+      transform={`translate(${x} ${z}) rotate(${(-angle * 180) / Math.PI})`}
+      d={outline}
+      fillRule="evenodd"
+      fill={overlay ? '#d9dde140' : '#d9dde1'}
+      stroke={overlay ? '#ad7956' : '#9299a6'}
       strokeWidth="1.4"
-    >
-      <path d="M-25 -65H25L32 -55V-33L17 -25V28L29 35V61L23 67H-23L-29 61V35L-17 28V-25L-32 -33V-55Z" />
-      <circle cy="-46" r="10" fill="#f3f4f3" />
-      <circle cy="49" r="10" fill="#f3f4f3" />
-    </g>
+    />
   )
 }
 const colors = ['#11158d', '#bf490a']
@@ -27,7 +38,13 @@ export default function Comparison({
 }) {
   const [aligned, setAligned] = useState(true)
   const eligible = takes.filter((t) => grasp(t))
-  const selected = pair.map((id) => eligible.find((t) => t.id === id)!)
+  // A deleted take can occupy either slot, including after a change in another tab.
+  const first = eligible.find((t) => t.id === pair[0]) || eligible.find((t) => t.id !== pair[1])!
+  const second =
+    eligible.find((t) => t.id === pair[1] && t.id !== first.id) ||
+    eligible.find((t) => t.id !== first.id)!
+  const selected = [first, second]
+  const parts = selected.map((t) => getPart(t.layout.partId))
   const frames = selected.map((t) => grasp(t)!)
   const local = frames.map(alignedGrasp)
   const center = frames[0].part
@@ -84,8 +101,15 @@ export default function Comparison({
               </pattern>
             </defs>
             <rect x="-2000" y="-2000" width="4000" height="4000" fill="url(#grid)" />
-            {scene.slice(0, aligned ? 1 : 2).map((s, i) => (
-              <Part key={i} x={s.px * 1000} z={s.pz * 1000} angle={s.pa} />
+            {scene.slice(0, aligned && parts[0].id === parts[1].id ? 1 : 2).map((s, i) => (
+              <Part
+                key={i}
+                outline={parts[i].outline}
+                overlay={i === 1 && aligned}
+                x={s.px * 1000}
+                z={s.pz * 1000}
+                angle={s.pa}
+              />
             ))}
             {scene.map((s, i) => (
               <g
@@ -97,10 +121,17 @@ export default function Comparison({
                 strokeDasharray={i ? '5 2' : undefined}
               >
                 <path
-                  d="M-34 -12H-19V12H-34ZM19 -12H34V12H19Z"
+                  d={[-1, 1]
+                    .map(
+                      (side) =>
+                        `M${side * parts[i].gripHalfWidth * 1000} -12h${side * 15}v24h${-side * 15}Z`,
+                    )
+                    .join(' ')}
                   fill={i ? '#dd752921' : '#1528af28'}
                 />
-                <path d="M-34 0H-42V-25H42V0H34" />
+                <path
+                  d={`M${-parts[i].gripHalfWidth * 1000 - 15} 0h-8v-25H${parts[i].gripHalfWidth * 1000 + 23}v25h-8`}
+                />
                 <path d="M-6 0H6M0 -6V6" strokeDasharray="none" />
               </g>
             ))}
@@ -111,7 +142,7 @@ export default function Comparison({
           {selected.map((t, i) => (
             <span key={t.id}>
               <b style={{ color: colors[i] }}>{i ? 'B' : 'A'}</b>
-              {t.name}
+              {t.name} · {parts[i].name}
             </span>
           ))}
         </div>
@@ -130,10 +161,12 @@ export default function Comparison({
               <span>Grasp {i ? 'B' : 'A'}</span>
               <select
                 value={t.id}
-                onChange={(e) => setPair(i ? [pair[0], e.target.value] : [e.target.value, pair[1]])}
+                onChange={(e) =>
+                  setPair(i ? [first.id, e.target.value] : [e.target.value, second.id])
+                }
               >
                 {eligible
-                  .filter((v) => v.id !== pair[1 - i])
+                  .filter((v) => v.id !== selected[1 - i].id)
                   .map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}

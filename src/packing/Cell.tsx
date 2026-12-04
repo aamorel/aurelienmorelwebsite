@@ -1,5 +1,6 @@
 import {
   Component,
+  Suspense,
   memo,
   useMemo,
   useLayoutEffect,
@@ -8,9 +9,10 @@ import {
   type PointerEvent,
 } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
-import { Line } from '@react-three/drei'
+import { Line, useGLTF } from '@react-three/drei'
 import {
   ExtrudeGeometry,
+  Mesh,
   Path,
   PerspectiveCamera,
   Plane,
@@ -20,11 +22,12 @@ import {
   Vector2,
   Vector3,
 } from 'three'
+import CameraRig, { type CameraView } from './CameraRig'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { PackingRobot } from './PackingRobot'
-import { PICK, TABLE, rotate, type Frame, type Layout, type Point } from './model'
+import { getPart } from './catalog'
+import { TABLE, type Frame, type Layout, type Point } from './model'
 
-type CameraView = 'cell' | 'wrist'
 type DragObject = 'part' | 'bin' | 'tool'
 type Props = {
   frame: Frame
@@ -32,6 +35,9 @@ type Props = {
   layout: Layout
   camera: CameraView
   recording: boolean
+  navigate: boolean
+  pan: boolean
+  resetView: number
   editable: boolean
   onMove: (object: DragObject, x: number, z: number) => void
 }
@@ -147,6 +153,21 @@ function makeBracket() {
 }
 const bracket = makeBracket()
 
+function CatalogMesh({ url }: { url: string }) {
+  const { scene } = useGLTF(url)
+  const model = useMemo(() => {
+    const clone = scene.clone(true)
+    clone.traverse((node) => {
+      if (node instanceof Mesh) {
+        node.castShadow = true
+        node.receiveShadow = true
+      }
+    })
+    return clone
+  }, [scene])
+  return <primitive object={model} />
+}
+
 const ToolPath = memo(function ToolPath({ frames }: { frames: Frame[] }) {
   const points = useMemo(() => frames.map((f) => f.tip), [frames])
   return (
@@ -216,48 +237,6 @@ function Lighting() {
   )
 }
 
-function CameraRig({
-  view,
-  frame,
-  recording,
-  cameraRef,
-}: {
-  view: CameraView
-  frame: Frame
-  recording: boolean
-  cameraRef: React.RefObject<PerspectiveCamera | null>
-}) {
-  const { camera, size, invalidate } = useThree()
-  useLayoutEffect(() => {
-    const cam = camera as PerspectiveCamera
-    cameraRef.current = cam
-    if (view === 'wrist') {
-      const [x, y, z] = frame.tip
-      const [dx, dz] = rotate([0, 0.085], frame.yaw)
-      const [ux, uz] = rotate([0, -1], frame.yaw)
-      cam.up.set(ux, 0, uz)
-      cam.position.set(x + dx, y + 0.092, z + dz)
-      cam.lookAt(x, y - 0.012, z)
-      cam.fov = 74
-    } else {
-      cam.up.set(0, 1, 0)
-      const target = recording ? new Vector3(-0.1, 0.92, 0.03) : new Vector3(-0.21, 0.75, -0.04)
-      const direction = recording ? new Vector3(-0.6, 1.65, 1.52) : new Vector3(-1.18, 0.7, 2.45)
-      const span = recording ? 0.72 : 1.87
-      cam.fov = 34
-      const distance =
-        Math.max(span, (recording ? 1.32 : 1.86) / (size.width / size.height)) /
-        (2 * Math.tan((cam.fov * Math.PI) / 360))
-      cam.position.copy(target).addScaledVector(direction.normalize(), distance)
-      cam.lookAt(target)
-    }
-    cam.updateProjectionMatrix()
-    cam.updateMatrixWorld()
-    invalidate()
-  }, [camera, view, view === 'wrist' ? frame : null, recording, size, cameraRef, invalidate])
-  return null
-}
-
 class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean }> {
   state = { error: false }
   static getDerivedStateFromError() {
@@ -275,9 +254,28 @@ class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean 
   }
 }
 
-export default function Cell({ frame, path, layout, camera, recording, editable, onMove }: Props) {
+export default function Cell({
+  frame,
+  path,
+  layout,
+  camera,
+  recording,
+  editable,
+  navigate,
+  pan,
+  resetView,
+  onMove,
+}: Props) {
   const cameraRef = useRef<PerspectiveCamera | null>(null)
-  const drag = useRef<{ object: DragObject; dx: number; dz: number; plane: number } | null>(null)
+  const part = getPart(layout.partId)
+  const pickup = TABLE + part.restHeight
+  const drag = useRef<{
+    id: number
+    object: DragObject
+    dx: number
+    dz: number
+    plane: number
+  } | null>(null)
   const project = (e: PointerEvent<HTMLDivElement>, height: number) => {
     const rect = e.currentTarget.getBoundingClientRect(),
       cam = cameraRef.current
@@ -293,49 +291,66 @@ export default function Cell({ frame, path, layout, camera, recording, editable,
     return ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -height), new Vector3())
   }
   const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || camera !== 'cell' || (!recording && !editable)) return
-    const p = project(e, PICK),
+    if (drag.current) {
+      e.stopPropagation()
+      return
+    }
+    if (
+      e.button !== 0 ||
+      !e.isPrimary ||
+      e.shiftKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      navigate ||
+      camera !== 'cell' ||
+      (!recording && !editable)
+    )
+      return
+    const p = project(e, pickup),
       rim = project(e, TABLE + 0.08)
     if (!p || !rim) return
     if (recording) {
-      drag.current = { object: 'tool', dx: 0, dz: 0, plane: PICK }
+      drag.current = { id: e.pointerId, object: 'tool', dx: 0, dz: 0, plane: pickup }
       onMove('tool', p.x, p.z)
     } else if (Math.hypot(p.x - layout.part[0], p.z - layout.part[1]) < 0.088) {
       drag.current = {
+        id: e.pointerId,
         object: 'part',
         dx: layout.part[0] - p.x,
         dz: layout.part[1] - p.z,
-        plane: PICK,
+        plane: pickup,
       }
     } else if (Math.abs(rim.x - layout.bin[0]) < 0.15 && Math.abs(rim.z - layout.bin[1]) < 0.12) {
       drag.current = {
+        id: e.pointerId,
         object: 'bin',
         dx: layout.bin[0] - rim.x,
         dz: layout.bin[1] - rim.z,
         plane: TABLE + 0.08,
       }
     } else return
+    e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id === e.pointerId) drag.current = null
   }
   return (
     <div
-      className={'cell-canvas ' + (recording ? 'teaching' : '')}
-      onPointerDown={down}
+      className={
+        'cell-canvas ' +
+        (recording && !navigate ? 'teaching' : camera === 'cell' ? 'navigable' : '')
+      }
+      onPointerDownCapture={down}
       onPointerMove={(e) => {
-        if (!drag.current) return
+        if (drag.current?.id !== e.pointerId) return
         const { object, dx, dz, plane } = drag.current,
           p = project(e, plane)
         if (p) onMove(object, p.x + dx, p.z + dz)
       }}
-      onLostPointerCapture={() => {
-        drag.current = null
-      }}
-      onPointerUp={() => {
-        drag.current = null
-      }}
-      onPointerCancel={() => {
-        drag.current = null
-      }}
+      onLostPointerCapture={endDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
     >
       <SceneBoundary>
         <Canvas
@@ -347,7 +362,14 @@ export default function Cell({ frame, path, layout, camera, recording, editable,
         >
           <color attach="background" args={['#dfe3e6']} />
           <fog attach="fog" args={['#e1e4e6', 3.3, 9]} />
-          <CameraRig view={camera} frame={frame} recording={recording} cameraRef={cameraRef} />
+          <CameraRig
+            pan={pan}
+            resetView={resetView}
+            view={camera}
+            frame={frame}
+            recording={recording}
+            cameraRef={cameraRef}
+          />
           <Lighting />
           <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
             <planeGeometry args={[70, 70]} />
@@ -357,16 +379,23 @@ export default function Cell({ frame, path, layout, camera, recording, editable,
           <Bench />
           {path && <ToolPath frames={path} />}
           <Crate x={layout.bin[0]} z={layout.bin[1]} />
-          <mesh
-            geometry={bracket}
-            position={frame.part}
-            rotation={[0, frame.partYaw, 0]}
-            castShadow
-            receiveShadow
-          >
-            <meshStandardMaterial color="#f36a24" roughness={0.42} metalness={0.14} />
-          </mesh>
-          <PackingRobot tip={frame.tip} closed={frame.closed} yaw={frame.yaw} />
+          <group position={frame.part} rotation={[0, frame.partYaw, 0]}>
+            {part.url ? (
+              <Suspense fallback={null}>
+                <CatalogMesh url={part.url} />
+              </Suspense>
+            ) : (
+              <mesh geometry={bracket} castShadow receiveShadow>
+                <meshStandardMaterial color="#f36a24" roughness={0.42} metalness={0.14} />
+              </mesh>
+            )}
+          </group>
+          <PackingRobot
+            tip={frame.tip}
+            closed={frame.closed}
+            yaw={frame.yaw}
+            contactHalfWidth={frame.holding ? part.gripHalfWidth : undefined}
+          />
           {recording && camera === 'cell' && (
             <mesh
               position={[frame.tip[0], TABLE + 0.005, frame.tip[2]]}

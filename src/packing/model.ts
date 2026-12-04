@@ -1,6 +1,7 @@
+import { getPart } from './catalog'
 export type Point = [number, number, number]
 export type Planar = [number, number]
-export type Layout = { part: Planar; angle: number; bin: Planar }
+export type Layout = { partId?: string; part: Planar; angle: number; bin: Planar }
 export type Frame = {
   t: number
   tip: Point
@@ -40,15 +41,15 @@ export function startFrame(layout: Layout): Frame {
     closed: false,
     holding: false,
     packed: false,
-    part: [layout.part[0], PICK, layout.part[1]],
+    part: [layout.part[0], TABLE + getPart(layout.partId).restHeight, layout.part[1]],
     partYaw: layout.angle,
   }
 }
 
-export function moveTool(frame: Frame, position: Point, yaw = frame.yaw): Frame {
+export function moveTool(frame: Frame, position: Point, yaw = frame.yaw, partId?: string): Frame {
   const x = bound(position[0], -0.45, 0.31)
   const z = bound(position[2], -0.13, 0.24)
-  const tip: Point = [x, bound(position[1], PICK, HIGH), z]
+  const tip: Point = [x, bound(position[1], TABLE + getPart(partId).restHeight, HIGH), z]
   if (!frame.holding) return { ...frame, tip, yaw }
   const [dx, dz] = rotate(
     [frame.part[0] - frame.tip[0], frame.part[2] - frame.tip[2]],
@@ -63,7 +64,8 @@ export function moveTool(frame: Frame, position: Point, yaw = frame.yaw): Frame 
   }
 }
 
-export function toggleGrip(frame: Frame, bin: Planar): Frame {
+export function toggleGrip(frame: Frame, bin: Planar, partId?: string): Frame {
+  const part = getPart(partId)
   if (frame.closed) {
     if (!frame.holding) return { ...frame, closed: false }
     const packed =
@@ -73,7 +75,7 @@ export function toggleGrip(frame: Frame, bin: Planar): Frame {
       closed: false,
       holding: false,
       packed,
-      part: [frame.part[0], PICK + (packed ? 0.012 : 0), frame.part[2]],
+      part: [frame.part[0], TABLE + part.restHeight + (packed ? 0.012 : 0), frame.part[2]],
     }
   }
   const [dx, dz] = rotate(
@@ -81,8 +83,8 @@ export function toggleGrip(frame: Frame, bin: Planar): Frame {
     -frame.partYaw,
   )
   const holding =
-    Math.abs(dx) <= 0.026 &&
-    Math.abs(dz) <= 0.052 &&
+    Math.abs(dx) <= 0.044 - part.gripHalfWidth &&
+    Math.abs(dz) <= part.gripHalfLength &&
     Math.abs(frame.tip[1] - frame.part[1]) < 0.032 &&
     Math.abs(Math.sin(frame.yaw - frame.partYaw)) < 0.72
   return { ...frame, closed: true, holding, packed: holding ? false : frame.packed }

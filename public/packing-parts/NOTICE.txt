@@ -1,0 +1,23 @@
+Packing cell mesh credits
+
+The three GLB files in this directory are modified visual meshes from the NVIDIA USDCraft-10K dataset, distributed under Apache License 2.0. The license accompanies this notice in LICENSE.txt.
+
+Source dataset
+https://huggingface.co/datasets/nvidia/USDCraft-10K
+
+pipe-elbow.glb — Threaded 90 Degree Elbow, ds_R455_02
+https://huggingface.co/datasets/nvidia/USDCraft-10K/blob/main/rigid/industrial_warehouse_construction_energy/R455_pipe_elbow_fitting/02_threaded_90_degree_elbow/physx/02_threaded_90_degree_elbow.usdc
+The mesh is laid on its side and uniformly scaled to 68% for the packing cell.
+
+ball-bearing.glb — Open Ball Bearing, ds_R465_01
+https://huggingface.co/datasets/nvidia/USDCraft-10K/blob/main/rigid/industrial_warehouse_construction_energy/R465_ball_bearing/01_open_ball_bearing/physx/01_open_ball_bearing.usdc
+The bearing retains its original dimensions, including its 60 mm outside diameter.
+
+proximity-sensor.glb — Right-angle head proximity sensor, ds_R463_10
+https://huggingface.co/datasets/nvidia/USDCraft-10K/blob/main/rigid/industrial_warehouse_construction_energy/R463_proximity_sensor/10_right_angle_head_proximity_sensor_8_x_4_x_4_cm_i/physx/10_right_angle_head_proximity_sensor_8_x_4_x_4_cm_i.usdc
+The sensor retains its original dimensions. The label decal is omitted.
+
+For all three conversions, the rendered geometry and material colors, metallic factors, and roughness values were extracted from the OpenUSD visual meshes. Transforms were baked into Y-up meters around the chosen grip points, compatible vertices were welded, and simulation and collision metadata were omitted. The GLB metadata identifies each original file and its SHA-256 digest.
+
+USDCraft: Geometrically Grounded Programmatic Modeling of Articulated 3D Assets for Simulation. Chuanrui Zhang, Zaijia Yang, Duomin Wang, Lu Shi, Daquan Zhou, Ruihua Zhang, and Ziwei Wang (2026).
+https://arxiv.org/abs/2610.11322

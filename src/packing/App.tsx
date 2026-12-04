@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   atTime,
   bound,
@@ -13,51 +13,21 @@ import {
   SAMPLES,
   startFrame,
   toggleGrip,
+  TABLE,
   type Frame,
   type Layout,
   type Point,
   type Take,
 } from './model'
+import { useRecordings } from './useRecordings'
+import type { CameraView } from './CameraRig'
+import Telemetry from './Telemetry'
+import { PACKING_PARTS, getPart } from './catalog'
 import Comparison from './Comparison'
 import { Icon } from './marks'
 
 const Cell = lazy(() => import('./Cell'))
-const key = 'packing-cell.takes.v1'
 const seconds = (v: number) => v.toFixed(1) + ' s'
-const vec = (v: unknown, n: number) =>
-  Array.isArray(v) && v.length === n && v.every(Number.isFinite)
-function readTakes(): Take[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) || '[]')
-    if (!Array.isArray(saved)) return []
-    return saved.filter(
-      (t: Take) =>
-        t &&
-        typeof t.id === 'string' &&
-        typeof t.name === 'string' &&
-        t.layout &&
-        vec(t.layout.part, 2) &&
-        vec(t.layout.bin, 2) &&
-        Number.isFinite(t.layout.angle) &&
-        Array.isArray(t.frames) &&
-        t.frames.length >= 2 &&
-        t.frames.every(
-          (f, i) =>
-            f &&
-            Number.isFinite(f.t) &&
-            (i === 0 ? f.t === 0 : f.t >= t.frames[i - 1].t) &&
-            vec(f.tip, 3) &&
-            vec(f.part, 3) &&
-            Number.isFinite(f.yaw) &&
-            Number.isFinite(f.partYaw) &&
-            [f.closed, f.holding, f.packed].every((v) => typeof v === 'boolean'),
-        ),
-    )
-  } catch {
-    return []
-  }
-}
-
 const Trace = memo(function Trace({ take }: { take: Take }) {
   const total = duration(take)
   const points = Array.from({ length: 36 }, (_, i) => {
@@ -73,7 +43,8 @@ const Trace = memo(function Trace({ take }: { take: Take }) {
 })
 
 export default function App() {
-  const [mine, setMine] = useState(readTakes)
+  const { mine, editRecording, storageNote } = useRecordings()
+  const [removed, setRemoved] = useState<Take | null>(null)
   const takes = [...mine, ...SAMPLES]
   const [selected, setSelected] = useState('reference')
   const take = takes.find((t) => t.id === selected) || SAMPLES[0]
@@ -88,16 +59,23 @@ export default function App() {
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const playOrigin = useRef(0)
-  const [camera, setCamera] = useState<'cell' | 'wrist'>('cell')
+  const [camera, setCamera] = useState<CameraView>('cell')
+  const [viewTool, setViewTool] = useState<'guide' | 'orbit' | 'pan'>('orbit')
+  const [resetView, setResetView] = useState(0)
+  const [inspecting, setInspecting] = useState(false)
   const [tab, setTab] = useState<'workcell' | 'compare'>('workcell')
   const [pair, setPair] = useState<[string, string]>(['reference', 'offset'])
   const [showPath, setShowPath] = useState(true)
-  const [storageNote, setStorageNote] = useState('')
   const total = duration(take)
   const edit = changed || recording
   const frame = edit ? live : atTime(take.frames, time)
   const layoutShown = edit ? layout : take.layout
-  const capture = grasp(take)
+  const part = getPart(layoutShown.partId)
+  const pickup = TABLE + part.restHeight
+  const capture = useMemo(() => grasp(take), [take])
+  useEffect(() => {
+    if (!recording && selected !== take.id) choose(take)
+  }, [recording, selected, take])
   useEffect(() => {
     if (!recording && !playing) return
     let id = 0
@@ -116,11 +94,16 @@ export default function App() {
         if (distance > 0.00001) {
           const u = Math.min(1, (0.75 * Math.min(dt, 0.08)) / distance)
           write(
-            moveTool(f, [
-              f.tip[0] + u * (x - f.tip[0]),
-              f.tip[1] + u * (y - f.tip[1]),
-              f.tip[2] + u * (z - f.tip[2]),
-            ]),
+            moveTool(
+              f,
+              [
+                f.tip[0] + u * (x - f.tip[0]),
+                f.tip[1] + u * (y - f.tip[1]),
+                f.tip[2] + u * (z - f.tip[2]),
+              ],
+              f.yaw,
+              layout.partId,
+            ),
           )
         }
         setTime(Math.max(0, (now - began.current) / 1000))
@@ -136,7 +119,7 @@ export default function App() {
     }
     id = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(id)
-  }, [playing, recording, total])
+  }, [playing, recording, total, layout.partId])
   useEffect(() => {
     const pause = () => {
       if (document.hidden) setPlaying(false)
@@ -180,6 +163,8 @@ export default function App() {
     setPlaying(true)
   }
   function changeLayout(next: Layout) {
+    setInspecting(false)
+    setViewTool('orbit')
     setPlaying(false)
     setTime(0)
     setLayout(next)
@@ -189,6 +174,7 @@ export default function App() {
   function start() {
     const initial = startFrame(layoutShown)
     setTab('workcell')
+    setViewTool('guide')
     setCamera('cell')
     setPlaying(false)
     setLayout(layoutShown)
@@ -203,24 +189,28 @@ export default function App() {
   function finish() {
     const end = Math.max(0.01, (performance.now() - began.current) / 1000)
     const frames = [...buffer.current, { ...liveRef.current, t: end }]
+    const nextNumber =
+      mine.reduce((n, t) => Math.max(n, Number(/^Take (\d+)$/.exec(t.name)?.[1]) || 0), 0) + 1
     const saved: Take = {
       id: crypto.randomUUID(),
-      name: `Take ${String(mine.length + 1).padStart(2, '0')}`,
+      name: `Take ${String(nextNumber).padStart(2, '0')}`,
       layout,
       frames,
     }
-    const next = [saved, ...mine]
-    setMine(next)
+    editRecording(saved.id, saved)
+    setRemoved(null)
     setRecording(false)
+    setViewTool('orbit')
+    setInspecting(true)
     choose(saved)
     buffer.current = []
     if (grasp(saved)) setPair([saved.id, pair[0]])
-    try {
-      localStorage.setItem(key, JSON.stringify(next))
-      setStorageNote('')
-    } catch {
-      setStorageNote('Browser storage is full or unavailable. New takes are available in this tab.')
-    }
+  }
+  function removeTake(t: Take) {
+    if (t.sample) return
+    editRecording(t.id, null)
+    if (selected === t.id) choose(mine.find((other) => other.id !== t.id) || SAMPLES[0])
+    setRemoved(t)
   }
   function aim(x: number, z: number) {
     goal.current = [bound(x, -0.45, 0.31), goal.current[1], bound(z, -0.13, 0.24)]
@@ -300,7 +290,7 @@ export default function App() {
         ) : (
           <div className="work-grid">
             <section className="panel monitor" aria-label="Simulation and playback">
-              <div className="panel-head">
+              <div className="panel-head camera-heading">
                 <h2>
                   <i className="square" />
                   Cell monitor
@@ -309,6 +299,13 @@ export default function App() {
                   <button aria-pressed={camera === 'cell'} onClick={() => setCamera('cell')}>
                     <Icon name="cell" size={15} />
                     Cell view
+                  </button>
+                  <button
+                    disabled={recording}
+                    aria-pressed={camera === 'torso'}
+                    onClick={() => setCamera('torso')}
+                  >
+                    Torso camera
                   </button>
                   <button
                     disabled={recording}
@@ -324,6 +321,9 @@ export default function App() {
                 <Suspense fallback={<div className="scene-error">Loading workcell…</div>}>
                   <Cell
                     path={!edit && showPath && camera === 'cell' ? take.frames : undefined}
+                    navigate={viewTool === 'pan' || (recording && viewTool === 'orbit')}
+                    pan={viewTool === 'pan'}
+                    resetView={resetView}
                     frame={frame}
                     layout={layoutShown}
                     camera={camera}
@@ -341,23 +341,13 @@ export default function App() {
                   {stateLabel}
                 </div>
                 <div className="hud top-right">
-                  {camera === 'cell' ? 'CAM 01 / CELL' : 'CAM 02 / WRIST'}
+                  {
+                    { cell: 'CAM 01 / CELL', wrist: 'CAM 02 / WRIST', torso: 'CAM 03 / TORSO' }[
+                      camera
+                    ]
+                  }
                 </div>
                 {camera === 'wrist' && <div className="reticle" aria-hidden="true" />}
-                <div className="axis" aria-hidden="true" hidden={camera === 'wrist'}>
-                  <svg viewBox="0 0 52 46">
-                    <path d="M21 29V6m0 23 22-6m-22 6L5 37" fill="none" stroke="currentColor" />
-                    <text x="19" y="6">
-                      Y
-                    </text>
-                    <text x="42" y="22">
-                      X
-                    </text>
-                    <text x="0" y="43">
-                      Z
-                    </text>
-                  </svg>
-                </div>
                 <div className="hud bottom-right">
                   {frame.holding
                     ? 'Part held'
@@ -368,77 +358,129 @@ export default function App() {
                         : 'Jaws open'}
                 </div>
               </div>
-              <div className="transport">
-                <div className="timeline-title">
-                  <h3>{recording ? 'Live capture' : 'Trajectory replay'}</h3>
-                  <span className="timecode">
-                    {seconds(time)}
-                    {!recording && ' / ' + seconds(total)}
-                  </span>
-                </div>
-                {recording ? (
-                  <p className="capture-note">
-                    <i className="dot rec" /> Capturing tool pose, jaw state, and part motion
-                  </p>
-                ) : (
-                  <>
-                    <div className="play-row">
+              {camera === 'cell' && (
+                <div className="view-tools">
+                  <div className="segments" role="group" aria-label="Viewport controls">
+                    {recording && (
                       <button
-                        className="play-button"
-                        aria-label={playing ? 'Pause replay' : 'Play recording'}
-                        onClick={play}
+                        aria-pressed={viewTool === 'guide'}
+                        onClick={() => setViewTool('guide')}
                       >
-                        <Icon name={playing ? 'pause' : 'play'} />
+                        Guide tool
                       </button>
-                      <div className="scrubber">
-                        <input
-                          type="range"
-                          min="0"
-                          max={total}
-                          step="0.001"
-                          value={changed ? 0 : time}
-                          aria-label="Replay position"
-                          style={
-                            { '--progress': (time / total) * 100 + '%' } as React.CSSProperties
-                          }
-                          onChange={(e) => seek(+e.target.value)}
-                        />
-                        {capture && (
-                          <span
-                            className="grasp-tick"
-                            style={{ left: (capture.t / total) * 100 + '%' }}
+                    )}
+                    <button
+                      aria-pressed={viewTool === 'orbit'}
+                      onClick={() => setViewTool('orbit')}
+                    >
+                      Orbit
+                    </button>
+                    <button aria-pressed={viewTool === 'pan'} onClick={() => setViewTool('pan')}>
+                      Pan
+                    </button>
+                  </div>
+                  <span className="gesture-help">
+                    {viewTool === 'guide'
+                      ? 'Drag to guide the gripper'
+                      : viewTool === 'pan'
+                        ? 'Drag to pan'
+                        : 'Drag empty space to orbit'}
+                    <span className="mouse-help"> · Scroll to zoom</span>
+                    <span className="touch-help"> · Pinch to zoom</span>
+                  </span>
+                  <button className="reset-view" onClick={() => setResetView((v) => v + 1)}>
+                    <Icon name="rotate" size={14} />
+                    Reset view
+                  </button>
+                </div>
+              )}
+              {changed && !recording ? (
+                <div className="transport setup-ready">
+                  <div>
+                    <h3>{part.name}</h3>
+                    <span>Ready to record in this layout.</span>
+                  </div>
+                  <button className="outline" onClick={start}>
+                    <Icon name="record" size={15} />
+                    Record setup
+                  </button>
+                  <button className="back-to-replay" onClick={() => choose(take)}>
+                    Return to replay
+                  </button>
+                </div>
+              ) : (
+                <div className="transport">
+                  <div className="timeline-title">
+                    <h3>{recording ? 'Live capture' : 'Trajectory replay'}</h3>
+                    <span className="timecode">
+                      {seconds(time)}
+                      {!recording && ' / ' + seconds(total)}
+                    </span>
+                  </div>
+                  {recording ? (
+                    <p className="capture-note">
+                      <i className="dot rec" /> Capturing tool pose, jaw state, and part motion
+                    </p>
+                  ) : (
+                    <>
+                      <div className="play-row">
+                        <button
+                          className="play-button"
+                          aria-label={playing ? 'Pause replay' : 'Play recording'}
+                          onClick={play}
+                        >
+                          <Icon name={playing ? 'pause' : 'play'} />
+                        </button>
+                        <div className="scrubber">
+                          <input
+                            type="range"
+                            min="0"
+                            max={total}
+                            step="0.001"
+                            value={changed ? 0 : time}
+                            aria-label="Replay position"
+                            style={
+                              { '--progress': (time / total) * 100 + '%' } as React.CSSProperties
+                            }
+                            onChange={(e) => seek(+e.target.value)}
                           />
+                          {capture && (
+                            <span
+                              className="grasp-tick"
+                              style={{ left: (capture.t / total) * 100 + '%' }}
+                            />
+                          )}
+                        </div>
+                        <button
+                          className="rewind"
+                          aria-label="Rewind to start"
+                          title="Rewind to start"
+                          onClick={() => seek(0)}
+                        >
+                          <Icon name="seek" size={17} />
+                        </button>
+                      </div>
+                      <div className="timeline-foot">
+                        <label className="path-toggle">
+                          <input
+                            type="checkbox"
+                            checked={showPath}
+                            disabled={changed || camera !== 'cell'}
+                            onChange={(e) => setShowPath(e.target.checked)}
+                          />{' '}
+                          Show tool path
+                        </label>
+                        {capture && (
+                          <button onClick={() => seek(capture.t)}>
+                            <i className="event-mark" />
+                            Jump to grasp
+                          </button>
                         )}
                       </div>
-                      <button
-                        className="rewind"
-                        aria-label="Rewind to start"
-                        title="Rewind to start"
-                        onClick={() => seek(0)}
-                      >
-                        <Icon name="seek" size={17} />
-                      </button>
-                    </div>
-                    <div className="timeline-foot">
-                      <label className="path-toggle">
-                        <input
-                          type="checkbox"
-                          checked={showPath}
-                          disabled={changed || camera === 'wrist'}
-                          onChange={(e) => setShowPath(e.target.checked)}
-                        />{' '}
-                        Show tool path
-                      </label>
-                      {capture && (
-                        <button onClick={() => seek(capture.t)}>
-                          <i className="event-mark" />
-                          Jump to grasp
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+                    </>
+                  )}
+                </div>
+              )}
             </section>
             <aside className="panel inspector">
               {recording ? (
@@ -451,18 +493,22 @@ export default function App() {
                     <Icon name="sliders" />
                   </div>
                   <div className="side-body">
-                    <p>Click or drag on the work surface to move the gripper.</p>
+                    <p>
+                      {viewTool !== 'guide'
+                        ? 'Move the camera, then select Guide tool to resume steering.'
+                        : 'Click or drag on the work surface to move the gripper.'}
+                    </p>
                     <div className="two-buttons">
                       <button onClick={() => aim(live.part[0], live.part[2])}>Over part</button>
                       <button onClick={() => aim(layout.bin[0], layout.bin[1])}>Over bin</button>
                     </div>
                     <label className="range-field">
                       <span>
-                        Height <output>{Math.round((live.tip[1] - PICK) * 1000)} mm</output>
+                        Height <output>{Math.round((live.tip[1] - pickup) * 1000)} mm</output>
                       </span>
                       <input
                         type="range"
-                        min={PICK}
+                        min={pickup}
                         max={HIGH}
                         step=".001"
                         value={live.tip[1]}
@@ -470,7 +516,7 @@ export default function App() {
                       />
                     </label>
                     <div className="range-ends">
-                      <button onClick={() => lift(PICK)}>Lower to part</button>
+                      <button onClick={() => lift(pickup)}>Lower to part</button>
                       <button onClick={() => lift(HIGH)}>Lift clear</button>
                     </div>
                     <label className="range-field">
@@ -488,6 +534,7 @@ export default function App() {
                               liveRef.current,
                               liveRef.current.tip,
                               (+e.target.value * Math.PI) / 180,
+                              layout.partId,
                             ),
                           )
                         }
@@ -495,7 +542,7 @@ export default function App() {
                     </label>
                     <button
                       className="primary full"
-                      onClick={() => write(toggleGrip(liveRef.current, layout.bin))}
+                      onClick={() => write(toggleGrip(liveRef.current, layout.bin, layout.partId))}
                     >
                       <Icon name="grip" />
                       {live.closed ? 'Open gripper' : 'Close gripper'}
@@ -507,73 +554,167 @@ export default function App() {
                           ? 'Part packed. Finish recording to replay this take.'
                           : live.closed
                             ? 'Grasp missed. Open the jaws and adjust the approach.'
-                            : 'Lower around the orange part, then close the jaws.'}
+                            : 'Lower around the part, then close the jaws.'}
                     </p>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="panel-head">
-                    <h2>
-                      <i className="square" />
-                      Demonstrations
-                    </h2>
-                    <span className="count">{String(takes.length).padStart(2, '0')}</span>
-                  </div>
-                  <div className="take-list">
-                    {takes.map((t) => (
-                      <button
-                        key={t.id}
-                        className="take-row"
-                        aria-pressed={t.id === take.id}
-                        onClick={() => choose(t)}
-                      >
-                        <Trace take={t} />
-                        <span>
-                          <strong>{t.name}</strong>
-                          <small>
-                            {t.sample ? 'Sample' : 'Recorded'} · {seconds(duration(t))}
-                          </small>
-                        </span>
-                        <i className="radio-dot" />
-                      </button>
-                    ))}
-                  </div>
-                  <div className="side-section setup">
-                    <h3>Scene setup</h3>
-                    <p>Drag the orange part or blue bin in the cell view before recording.</p>
-                    <div className="two-buttons">
-                      <button
-                        onClick={() => {
-                          setCamera('cell')
-                          changeLayout({ ...layoutShown, angle: layoutShown.angle + Math.PI / 6 })
-                        }}
-                      >
-                        <Icon name="rotate" size={15} />
-                        Rotate part
-                      </button>
-                      <button
-                        onClick={() => {
-                          setCamera('cell')
-                          changeLayout(INITIAL)
-                        }}
-                      >
-                        Reset scene
-                      </button>
-                    </div>
-                  </div>
-                  <div className="side-section compare-launch">
-                    <span className="overlap-icon" aria-hidden="true">
-                      <i />
-                      <i />
-                    </span>
-                    <h3>Compare grasps</h3>
-                    <p>Align two takes on the part to inspect the difference at contact.</p>
-                    <button className="outline" onClick={goCompare}>
-                      <Icon name="layers" size={16} />
-                      Open comparison
+                  <div className="library-tabs" role="group" aria-label="Recording tools">
+                    <button aria-pressed={!inspecting} onClick={() => setInspecting(false)}>
+                      Demonstrations{' '}
+                      <span className="count">{String(takes.length).padStart(2, '0')}</span>
+                    </button>
+                    <button
+                      aria-pressed={inspecting}
+                      onClick={() => {
+                        if (changed) seek(0)
+                        setInspecting(true)
+                      }}
+                    >
+                      <Icon name="sliders" size={15} />
+                      Inspect take
                     </button>
                   </div>
+                  {inspecting ? (
+                    <Telemetry take={take} frame={frame} time={time} seek={seek} />
+                  ) : (
+                    <>
+                      <div className="take-list">
+                        {takes.map((t) => (
+                          <div className="take-entry" key={t.id}>
+                            <button
+                              className="take-row"
+                              aria-pressed={t.id === take.id}
+                              onClick={() => choose(t)}
+                            >
+                              <Trace take={t} />
+                              <span>
+                                <strong>{t.name}</strong>
+                                <small>
+                                  {t.sample ? 'Sample' : getPart(t.layout.partId).name} ·{' '}
+                                  {seconds(duration(t))}
+                                </small>
+                              </span>
+                              <i className="radio-dot" />
+                            </button>
+                            {!t.sample && (
+                              <button
+                                className="delete-take"
+                                title={'Delete ' + t.name}
+                                aria-label={'Delete ' + t.name}
+                                onClick={() => removeTake(t)}
+                              >
+                                <Icon name="trash" size={16} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {removed && (
+                        <div className="undo-row">
+                          <span role="status">{removed.name} deleted.</span>
+                          <button
+                            onClick={() => {
+                              editRecording(removed.id, removed)
+                              setRemoved(null)
+                            }}
+                          >
+                            Undo
+                          </button>
+                        </div>
+                      )}
+                      <div className="side-section setup">
+                        <h3>Scene setup</h3>
+                        <div className="part-library" role="group" aria-label="Packing part">
+                          {PACKING_PARTS.map((item) => (
+                            <button
+                              key={item.id}
+                              aria-pressed={item.id === part.id}
+                              onClick={() => {
+                                setCamera('cell')
+                                changeLayout({ ...layoutShown, partId: item.id })
+                              }}
+                            >
+                              {item.thumbnail ? (
+                                <img
+                                  className="part-preview"
+                                  src={item.thumbnail}
+                                  width="46"
+                                  height="46"
+                                  alt=""
+                                />
+                              ) : (
+                                <svg
+                                  className="part-preview bracket-preview"
+                                  viewBox="-80 -80 160 160"
+                                  aria-hidden="true"
+                                >
+                                  <path d={item.outline} fill="currentColor" fillRule="evenodd" />
+                                </svg>
+                              )}
+                              {item.name}
+                            </button>
+                          ))}
+                        </div>
+                        {part.source && (
+                          <div className="asset-links">
+                            <a
+                              className="asset-source"
+                              href={part.source}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              USDCraft source ↗
+                            </a>
+                            <a
+                              href="/packing-parts/NOTICE.txt"
+                              className="asset-source"
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Mesh credits
+                            </a>
+                          </div>
+                        )}
+                        <p>Drag the part or bin to reposition it before recording.</p>
+                        <div className="two-buttons">
+                          <button
+                            onClick={() => {
+                              setCamera('cell')
+                              changeLayout({
+                                ...layoutShown,
+                                angle: layoutShown.angle + Math.PI / 6,
+                              })
+                            }}
+                          >
+                            <Icon name="rotate" size={15} />
+                            Rotate part
+                          </button>
+                          <button
+                            onClick={() => {
+                              setCamera('cell')
+                              changeLayout({ ...INITIAL, partId: part.id })
+                            }}
+                          >
+                            Reset scene
+                          </button>
+                        </div>
+                      </div>
+                      <div className="side-section compare-launch">
+                        <span className="overlap-icon" aria-hidden="true">
+                          <i />
+                          <i />
+                        </span>
+                        <h3>Compare grasps</h3>
+                        <p>Align two takes on the part to inspect the difference at contact.</p>
+                        <button className="outline" onClick={goCompare}>
+                          <Icon name="layers" size={16} />
+                          Open comparison
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </aside>
