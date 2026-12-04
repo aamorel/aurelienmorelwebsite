@@ -1,7 +1,27 @@
 import { getPart } from './catalog'
 export type Point = [number, number, number]
 export type Planar = [number, number]
-export type Layout = { partId?: string; part: Planar; angle: number; bin: Planar }
+export type Scene = 'packing' | 'machine'
+export type Layout = { scene?: Scene; partId?: string; part: Planar; angle: number; bin: Planar }
+export const machineSteps = [
+  'open',
+  'pick',
+  'load',
+  'close',
+  'start',
+  'running',
+  'reopen',
+  'retrieve',
+  'unload',
+  'done',
+] as const
+export type MachineStep = (typeof machineSteps)[number]
+export type MachineState = {
+  step: MachineStep
+  door: number
+  onHandle: boolean
+  startedAt: number | null
+}
 export type Frame = {
   t: number
   tip: Point
@@ -11,6 +31,7 @@ export type Frame = {
   partYaw: number
   holding: boolean
   packed: boolean
+  machine?: MachineState
 }
 export type Take = { id: string; name: string; layout: Layout; frames: Frame[]; sample?: boolean }
 export const TABLE = 0.82
@@ -43,6 +64,9 @@ export function startFrame(layout: Layout): Frame {
     packed: false,
     part: [layout.part[0], TABLE + getPart(layout.partId).restHeight, layout.part[1]],
     partYaw: layout.angle,
+    ...(layout.scene === 'machine' && {
+      machine: { step: 'open', door: 0, onHandle: false, startedAt: null } as MachineState,
+    }),
   }
 }
 
@@ -110,6 +134,8 @@ export function atTime(frames: Frame[], t: number): Frame {
     yaw: mixAngle(a.yaw, b.yaw, u),
     part: a.holding === b.holding ? mixPoint(a.part, b.part, u) : a.part,
     partYaw: mixAngle(a.partYaw, b.partYaw, u),
+    ...(a.machine &&
+      b.machine && { machine: { ...a.machine, door: mix(a.machine.door, b.machine.door, u) } }),
   }
 }
 
@@ -164,6 +190,13 @@ export function shiftedLayout(
   x: number,
   z: number,
 ): Layout {
+  if (layout.scene === 'machine') {
+    const position: Planar =
+      object === 'part'
+        ? [bound(x, -0.41, -0.31), bound(z, -0.075, 0.18)]
+        : [bound(x, -0.17, -0.105), bound(z, -0.055, 0.15)]
+    return { ...layout, [object]: position }
+  }
   const position: Planar =
     object === 'part'
       ? [bound(x, -0.41, -0.135), bound(z, -0.075, 0.19)]

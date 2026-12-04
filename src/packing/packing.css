@@ -1166,3 +1166,96 @@ footer a:hover {
     grid-column: 2;
   }
 }
+
+.scene-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  max-width: 100%;
+}
+.scene-switch svg {
+  flex: none;
+}
+.scene-switch select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.scene-switch:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.scene-switch:has(select:disabled) svg {
+  opacity: 0.35;
+}
+.machine-cycle {
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+}
+.machine-phases {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.machine-phases > * {
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.machine-phases [aria-current] {
+  color: var(--blue);
+  font-weight: 600;
+}
+.phase-number {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  font: 0.68rem var(--mono);
+}
+[aria-current='step'] .phase-number {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+.machine-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 12px;
+  margin-top: 5px;
+}
+.machine-prompt strong {
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+.machine-action {
+  min-height: 34px;
+  padding: 5px 12px;
+}
+.cycle-clock {
+  font: 0.86rem var(--mono);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--blue);
+}
+@media (max-width: 720px) {
+  .machine-cycle {
+    padding: 8px 12px;
+  }
+  .scene-switch {
+    font-size: 0.9em;
+    gap: 4px;
+  }
+}

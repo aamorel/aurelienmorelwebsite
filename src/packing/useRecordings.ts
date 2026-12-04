@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Take } from './model'
+import { machineSteps, type MachineState, type Take } from './model'
 
 const key = 'packing-cell.takes.v1'
 const vec = (v: unknown, n: number) =>
   Array.isArray(v) && v.length === n && v.every(Number.isFinite)
+function validMachine(state: MachineState | undefined, t: number) {
+  return (
+    state &&
+    machineSteps.includes(state.step) &&
+    Number.isFinite(state.door) &&
+    state.door >= 0 &&
+    state.door <= 1 &&
+    typeof state.onHandle === 'boolean' &&
+    (state.startedAt === null ||
+      (Number.isFinite(state.startedAt) && state.startedAt >= 0 && state.startedAt <= t))
+  )
+}
 function readTakes(): Take[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(key) || '[]')
@@ -14,6 +26,9 @@ function readTakes(): Take[] {
         typeof t.id === 'string' &&
         typeof t.name === 'string' &&
         t.layout &&
+        (t.layout.scene === undefined ||
+          t.layout.scene === 'packing' ||
+          t.layout.scene === 'machine') &&
         vec(t.layout.part, 2) &&
         vec(t.layout.bin, 2) &&
         Number.isFinite(t.layout.angle) &&
@@ -28,6 +43,7 @@ function readTakes(): Take[] {
             vec(f.part, 3) &&
             Number.isFinite(f.yaw) &&
             Number.isFinite(f.partYaw) &&
+            (t.layout.scene === 'machine' ? validMachine(f.machine, f.t) : !f.machine) &&
             [f.closed, f.holding, f.packed].every((v) => typeof v === 'boolean'),
         ),
     )

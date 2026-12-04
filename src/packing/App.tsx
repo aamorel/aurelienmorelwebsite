@@ -17,6 +17,7 @@ import {
   type Frame,
   type Layout,
   type Point,
+  type Scene,
   type Take,
 } from './model'
 import { useRecordings } from './useRecordings'
@@ -25,6 +26,18 @@ import Telemetry from './Telemetry'
 import { PACKING_PARTS, getPart } from './catalog'
 import Comparison from './Comparison'
 import { Icon } from './marks'
+import MachineCycle from './MachineCycle'
+import {
+  approach,
+  contactMachine,
+  DOOR_TRAVEL,
+  CHAMBER,
+  handlePosition,
+  MACHINE_LAYOUT,
+  MACHINE_SAMPLE,
+  machineCommand,
+  moveMachineTool,
+} from './machine'
 
 const Cell = lazy(() => import('./Cell'))
 const cameraViews: { view: CameraView; label: string }[] = [
@@ -47,19 +60,60 @@ const Trace = memo(function Trace({ take }: { take: Take }) {
   )
 })
 
+const sceneNames = { packing: 'Packing cell', machine: 'Machine tending' }
+const sceneSamples = { packing: SAMPLES, machine: [MACHINE_SAMPLE] }
+type SceneBookmark = { selected: string; draft?: Layout }
+
 export default function App() {
-  const { mine, editRecording, storageNote } = useRecordings()
+  const [scene, setScene] = useState<Scene>('packing')
+  const recordings = useRecordings()
+  const bookmarks = useRef<Partial<Record<Scene, SceneBookmark>>>({})
+  return (
+    <Workspace
+      key={scene}
+      scene={scene}
+      recordings={recordings}
+      bookmark={bookmarks.current[scene]}
+      switchScene={(next, bookmark) => {
+        bookmarks.current[scene] = bookmark
+        setScene(next)
+      }}
+    />
+  )
+}
+
+function Workspace({
+  scene,
+  recordings,
+  bookmark,
+  switchScene,
+}: {
+  scene: Scene
+  recordings: ReturnType<typeof useRecordings>
+  bookmark?: SceneBookmark
+  switchScene: (next: Scene, bookmark: SceneBookmark) => void
+}) {
+  const machine = scene === 'machine'
+  const initialLayout = machine ? MACHINE_LAYOUT : INITIAL
+  const samples = sceneSamples[scene]
+  const { editRecording, storageNote } = recordings
+  const mine = useMemo(
+    () => recordings.mine.filter((t) => (t.layout.scene ?? 'packing') === scene),
+    [recordings.mine, scene],
+  )
   const [removed, setRemoved] = useState<Take | null>(null)
-  const takes = [...mine, ...SAMPLES]
-  const [selected, setSelected] = useState('reference')
-  const take = takes.find((t) => t.id === selected) || SAMPLES[0]
-  const [layout, setLayout] = useState<Layout>(INITIAL)
-  const [changed, setChanged] = useState(false)
-  const [live, setLive] = useState<Frame>(() => startFrame(INITIAL))
+  const takes = useMemo(() => [...mine, ...samples], [mine, samples])
+  const [selected, setSelected] = useState(bookmark?.selected ?? samples[0].id)
+  const take = takes.find((t) => t.id === selected) || samples[0]
+  const [layout, setLayout] = useState<Layout>(bookmark?.draft ?? take.layout)
+  const [changed, setChanged] = useState(Boolean(bookmark?.draft))
+  const [live, setLive] = useState<Frame>(() => startFrame(layout))
   const liveRef = useRef(live)
   const [recording, setRecording] = useState(false)
   const buffer = useRef<Frame[]>([])
   const goal = useRef<Point>(live.tip)
+  const waypoints = useRef<Point[]>([])
+  const [guidedMove, setGuidedMove] = useState(false)
   const began = useRef(0)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -69,8 +123,9 @@ export default function App() {
   const [resetView, setResetView] = useState(0)
   const [inspecting, setInspecting] = useState(false)
   const [tab, setTab] = useState<'workcell' | 'compare'>('workcell')
-  const [pair, setPair] = useState<[string, string]>(['reference', 'offset'])
-  const [showPath, setShowPath] = useState(true)
+  const [pair, setPair] = useState<[string, string]>([samples[0].id, samples[1]?.id ?? ''])
+  const canCompare = useMemo(() => takes.filter((t) => grasp(t)).length >= 2, [takes])
+  const [showPath, setShowPath] = useState(!machine)
   const total = duration(take)
   const edit = changed || recording
   const frame = edit ? live : atTime(take.frames, time)
@@ -78,6 +133,12 @@ export default function App() {
   const part = getPart(layoutShown.partId)
   const pickup = TABLE + part.restHeight
   const capture = useMemo(() => grasp(take), [take])
+  useEffect(() => {
+    document.title = sceneNames[scene] + ' · Motion Lab'
+  }, [scene])
+  useEffect(() => {
+    if (!canCompare && tab === 'compare') setTab('workcell')
+  }, [canCompare, tab])
   useEffect(() => {
     if (!recording && selected !== take.id) choose(take)
   }, [recording, selected, take])
@@ -98,18 +159,20 @@ export default function App() {
         const distance = Math.hypot(x - f.tip[0], y - f.tip[1], z - f.tip[2])
         if (distance > 0.00001) {
           const u = Math.min(1, (0.75 * Math.min(dt, 0.08)) / distance)
+          const next: Point = [
+            f.tip[0] + u * (x - f.tip[0]),
+            f.tip[1] + u * (y - f.tip[1]),
+            f.tip[2] + u * (z - f.tip[2]),
+          ]
           write(
-            moveTool(
-              f,
-              [
-                f.tip[0] + u * (x - f.tip[0]),
-                f.tip[1] + u * (y - f.tip[1]),
-                f.tip[2] + u * (z - f.tip[2]),
-              ],
-              f.yaw,
-              layout.partId,
-            ),
+            machine
+              ? moveMachineTool(f, next, f.yaw, layout)
+              : moveTool(f, next, f.yaw, layout.partId),
           )
+        } else if (waypoints.current.length) {
+          goal.current = waypoints.current.shift()!
+        } else {
+          setGuidedMove(false)
         }
         setTime(Math.max(0, (now - began.current) / 1000))
       } else {
@@ -124,7 +187,7 @@ export default function App() {
     }
     id = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(id)
-  }, [playing, recording, total, layout.partId])
+  }, [playing, recording, total, layout, machine])
   useEffect(() => {
     const pause = () => {
       if (document.hidden) setPlaying(false)
@@ -136,8 +199,7 @@ export default function App() {
     liveRef.current = f
     setLive(f)
   }
-  function write(f: Frame) {
-    const t = (performance.now() - began.current) / 1000
+  function write(f: Frame, t = (performance.now() - began.current) / 1000) {
     const last = buffer.current[buffer.current.length - 1]
     if (t - last.t > 0.1) buffer.current.push({ ...last, t: t - 0.001 })
     const next = { ...f, t }
@@ -185,6 +247,8 @@ export default function App() {
     setLayout(layoutShown)
     setChanged(false)
     goal.current = [...initial.tip]
+    waypoints.current = []
+    setGuidedMove(false)
     buffer.current = [initial]
     place(initial)
     began.current = performance.now()
@@ -214,14 +278,43 @@ export default function App() {
   function removeTake(t: Take) {
     if (t.sample) return
     editRecording(t.id, null)
-    if (selected === t.id) choose(mine.find((other) => other.id !== t.id) || SAMPLES[0])
+    if (selected === t.id) choose(mine.find((other) => other.id !== t.id) || samples[0])
     setRemoved(t)
   }
   function aim(x: number, z: number) {
+    waypoints.current = []
+    setGuidedMove(false)
+    if (liveRef.current.machine?.onHandle) {
+      goal.current = handlePosition(bound((x - CHAMBER.x) / DOOR_TRAVEL, 0, 1))
+      return
+    }
     goal.current = [bound(x, -0.45, 0.31), goal.current[1], bound(z, -0.13, 0.24)]
   }
   function lift(y: number) {
+    waypoints.current = []
+    setGuidedMove(false)
     goal.current = [goal.current[0], y, goal.current[2]]
+  }
+  function operateMachine() {
+    const f = liveRef.current
+    const t = (performance.now() - began.current) / 1000
+    const command = machineCommand(f, layout, t)
+    if (!command || guidedMove) return
+    setViewTool('guide')
+    if (f.machine!.onHandle || !command.atContact) {
+      const points = f.machine!.onHandle ? [command.target] : approach(command.target, f.tip)
+      goal.current = points[0]
+      waypoints.current = points.slice(1)
+      if (f.yaw !== command.yaw) write(moveMachineTool(f, f.tip, command.yaw, layout), t)
+      setGuidedMove(true)
+    } else {
+      const next = contactMachine(f, layout, t)
+      write(next, t)
+      goal.current =
+        next.machine!.step === 'running'
+          ? [next.tip[0], next.tip[1] + 0.055, next.tip[2]]
+          : next.tip
+    }
   }
   function goCompare() {
     setPlaying(false)
@@ -254,7 +347,8 @@ export default function App() {
               Workcell
             </button>
             <button
-              disabled={recording}
+              disabled={recording || !canCompare}
+              title={!canCompare ? 'Record a second grasp to compare takes' : undefined}
               aria-current={tab === 'compare' ? 'page' : undefined}
               onClick={goCompare}
             >
@@ -274,10 +368,35 @@ export default function App() {
             </span>{' '}
             [ Robotics prototype ]
           </div>
-          <h1>{tab === 'workcell' ? 'Packing cell' : 'Grasp comparison'}</h1>
+          <h1 aria-label={tab === 'workcell' ? sceneNames[scene] : 'Grasp comparison'}>
+            {tab === 'workcell' ? (
+              <label className="scene-switch">
+                {sceneNames[scene]} <Icon name="chevron" size={19} />
+                <select
+                  aria-label="Workcell scene"
+                  title={recording ? 'Finish recording to switch scenes' : 'Switch scene'}
+                  disabled={recording}
+                  value={scene}
+                  onChange={(e) =>
+                    switchScene(e.target.value as Scene, {
+                      selected,
+                      draft: changed ? layout : undefined,
+                    })
+                  }
+                >
+                  <option value="packing">Packing cell</option>
+                  <option value="machine">Machine tending</option>
+                </select>
+              </label>
+            ) : (
+              'Grasp comparison'
+            )}
+          </h1>
           <p>
             {tab === 'workcell'
-              ? 'Guide a G1-style manipulator through a pick-and-place cycle.'
+              ? machine
+                ? 'Load the inspection chamber, run a five-second cycle, and unload the part.'
+                : 'Guide a G1-style manipulator through a pick-and-place cycle.'
               : 'Compare two gripper poses at contact, in world or part coordinates.'}
           </p>
           <button
@@ -288,7 +407,7 @@ export default function App() {
             {recording ? 'Finish recording' : 'Record demo'}
           </button>
         </div>
-        {tab === 'compare' ? (
+        {tab === 'compare' && canCompare ? (
           <Comparison takes={takes} pair={pair} setPair={setPair} />
         ) : (
           <div className="work-grid">
@@ -320,10 +439,12 @@ export default function App() {
                     pan={viewTool === 'pan'}
                     resetView={resetView}
                     frame={frame}
+                    time={time}
                     layout={layoutShown}
                     camera={camera}
                     recording={recording}
                     editable={!recording && !playing && time === 0}
+                    onOperate={operateMachine}
                     onMove={(object, x, z) => {
                       if (object === 'tool') {
                         if (recording) aim(x, z)
@@ -344,15 +465,31 @@ export default function App() {
                 </div>
                 {camera === 'wrist' && <div className="reticle" aria-hidden="true" />}
                 <div className="hud bottom-right">
-                  {frame.holding
-                    ? 'Part held'
-                    : frame.packed
-                      ? 'Part packed'
-                      : frame.closed
-                        ? 'Jaws closed'
-                        : 'Jaws open'}
+                  {frame.machine?.onHandle
+                    ? 'Handle held'
+                    : frame.machine?.step === 'done'
+                      ? 'Part unloaded'
+                      : frame.holding
+                        ? 'Part held'
+                        : frame.packed
+                          ? 'Part packed'
+                          : frame.closed
+                            ? 'Jaws closed'
+                            : 'Jaws open'}
                 </div>
               </div>
+              {machine && (
+                <MachineCycle
+                  frame={frame}
+                  time={time}
+                  layout={layoutShown}
+                  recording={recording}
+                  moving={guidedMove}
+                  take={edit ? undefined : take}
+                  seek={seek}
+                  act={operateMachine}
+                />
+              )}
               {camera === 'cell' && (
                 <div className="view-tools">
                   <div className="segments" role="group" aria-label="Viewport controls">
@@ -376,7 +513,11 @@ export default function App() {
                   </div>
                   <span className="gesture-help">
                     {viewTool === 'guide'
-                      ? 'Drag to guide the gripper'
+                      ? machine
+                        ? frame.machine?.onHandle
+                          ? 'Drag the handle along its rail'
+                          : 'Click the ring or drag to guide'
+                        : 'Drag to guide the gripper'
                       : viewTool === 'pan'
                         ? 'Drag to pan'
                         : 'Drag empty space to orbit'}
@@ -414,7 +555,10 @@ export default function App() {
                   </div>
                   {recording ? (
                     <p className="capture-note">
-                      <i className="dot rec" /> Capturing tool pose, jaw state, and part motion
+                      <i className="dot rec" />{' '}
+                      {machine
+                        ? 'Capturing tool, door, part, and machine cycle'
+                        : 'Capturing tool pose, jaw state, and part motion'}
                     </p>
                   ) : (
                     <>
@@ -491,12 +635,16 @@ export default function App() {
                     <p>
                       {viewTool !== 'guide'
                         ? 'Move the camera, then select Guide tool to resume steering.'
-                        : 'Click or drag on the work surface to move the gripper.'}
+                        : machine
+                          ? 'Click the ring to reach, then click again to interact. Drag a held handle along its rail, or use the controls beneath the cell.'
+                          : 'Click or drag on the work surface to move the gripper.'}
                     </p>
-                    <div className="two-buttons">
-                      <button onClick={() => aim(live.part[0], live.part[2])}>Over part</button>
-                      <button onClick={() => aim(layout.bin[0], layout.bin[1])}>Over bin</button>
-                    </div>
+                    {!machine && (
+                      <div className="two-buttons">
+                        <button onClick={() => aim(live.part[0], live.part[2])}>Over part</button>
+                        <button onClick={() => aim(layout.bin[0], layout.bin[1])}>Over bin</button>
+                      </div>
+                    )}
                     <label className="range-field">
                       <span>
                         Height <output>{Math.round((live.tip[1] - pickup) * 1000)} mm</output>
@@ -504,6 +652,7 @@ export default function App() {
                       <input
                         type="range"
                         min={pickup}
+                        disabled={live.machine?.onHandle}
                         max={HIGH}
                         step=".001"
                         value={live.tip[1]}
@@ -511,8 +660,15 @@ export default function App() {
                       />
                     </label>
                     <div className="range-ends">
-                      <button onClick={() => lift(pickup)}>Lower to part</button>
-                      <button onClick={() => lift(HIGH)}>Lift clear</button>
+                      <button
+                        disabled={live.machine?.onHandle}
+                        onClick={() => lift(machine ? live.part[1] : pickup)}
+                      >
+                        Lower to part
+                      </button>
+                      <button disabled={live.machine?.onHandle} onClick={() => lift(HIGH)}>
+                        Lift clear
+                      </button>
                     </div>
                     <label className="range-field">
                       <span>
@@ -521,6 +677,7 @@ export default function App() {
                       <input
                         type="range"
                         min="-180"
+                        disabled={live.machine?.onHandle}
                         max="180"
                         value={degrees(live.yaw)}
                         onChange={(e) =>
@@ -535,22 +692,28 @@ export default function App() {
                         }
                       />
                     </label>
-                    <button
-                      className="primary full"
-                      onClick={() => write(toggleGrip(liveRef.current, layout.bin, layout.partId))}
-                    >
-                      <Icon name="grip" />
-                      {live.closed ? 'Open gripper' : 'Close gripper'}
-                    </button>
-                    <p className="action-note" role="status">
-                      {live.holding
-                        ? 'Part held. Lift clear and move over the bin.'
-                        : live.packed
-                          ? 'Part packed. Finish recording to replay this take.'
-                          : live.closed
-                            ? 'Grasp missed. Open the jaws and adjust the approach.'
-                            : 'Lower around the part, then close the jaws.'}
-                    </p>
+                    {!machine && (
+                      <>
+                        <button
+                          className="primary full"
+                          onClick={() =>
+                            write(toggleGrip(liveRef.current, layout.bin, layout.partId))
+                          }
+                        >
+                          <Icon name="grip" />
+                          {live.closed ? 'Open gripper' : 'Close gripper'}
+                        </button>
+                        <p className="action-note" role="status">
+                          {live.holding
+                            ? 'Part held. Lift clear and move over the bin.'
+                            : live.packed
+                              ? 'Part packed. Finish recording to replay this take.'
+                              : live.closed
+                                ? 'Grasp missed. Open the jaws and adjust the approach.'
+                                : 'Lower around the part, then close the jaws.'}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </>
               ) : (
@@ -621,7 +784,11 @@ export default function App() {
                       )}
                       <div className="side-section setup">
                         <h3>Scene setup</h3>
-                        <div className="part-library" role="group" aria-label="Packing part">
+                        <div
+                          className="part-library"
+                          role="group"
+                          aria-label={machine ? 'Machine part' : 'Packing part'}
+                        >
                           {PACKING_PARTS.map((item) => (
                             <button
                               key={item.id}
@@ -672,7 +839,10 @@ export default function App() {
                             </a>
                           </div>
                         )}
-                        <p>Drag the part or bin to reposition it before recording.</p>
+                        <p>
+                          Drag the part or {machine ? 'output tray' : 'bin'} to reposition it before
+                          recording.
+                        </p>
                         <div className="two-buttons">
                           <button
                             onClick={() => {
@@ -689,7 +859,7 @@ export default function App() {
                           <button
                             onClick={() => {
                               setCamera('cell')
-                              changeLayout({ ...INITIAL, partId: part.id })
+                              changeLayout({ ...initialLayout, partId: part.id })
                             }}
                           >
                             Reset scene
@@ -702,8 +872,12 @@ export default function App() {
                           <i />
                         </span>
                         <h3>Compare grasps</h3>
-                        <p>Align two takes on the part to inspect the difference at contact.</p>
-                        <button className="outline" onClick={goCompare}>
+                        <p>
+                          {canCompare
+                            ? 'Align two takes on the part to inspect the difference at contact.'
+                            : 'Record another take with a grasp to compare it with the reference cycle.'}
+                        </p>
+                        <button className="outline" onClick={goCompare} disabled={!canCompare}>
                           <Icon name="layers" size={16} />
                           Open comparison
                         </button>
@@ -722,11 +896,17 @@ export default function App() {
             Independent simulation by Aurélien Morel
           </span>
           <a
-            href="https://bleu-robotics.com/blog/novares-packing-1-hour-trial"
+            href={
+              machine
+                ? 'https://bleu-robotics.com/blog/introducing-bleu-0-1'
+                : 'https://bleu-robotics.com/blog/novares-packing-1-hour-trial'
+            }
             target="_blank"
             rel="noreferrer"
           >
-            Inspired by Bleu Robotics’ packing trial ↗
+            {machine
+              ? 'Bleu Robotics’ machine-tending research ↗'
+              : 'Inspired by Bleu Robotics’ packing trial ↗'}
           </a>
         </footer>
       </main>

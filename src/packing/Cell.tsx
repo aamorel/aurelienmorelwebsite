@@ -25,12 +25,16 @@ import {
 import CameraRig, { type CameraView } from './CameraRig'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { PackingRobot } from './PackingRobot'
+import MachineStation from './MachineStation'
+import Block from './StationBlock'
+import { handlePosition, machineCommand, TRAY_HEIGHT } from './machine'
 import { getPart } from './catalog'
-import { TABLE, type Frame, type Layout, type Point } from './model'
+import { TABLE, type Frame, type Layout } from './model'
 
 type DragObject = 'part' | 'bin' | 'tool'
 type Props = {
   frame: Frame
+  time: number
   path?: Frame[]
   layout: Layout
   camera: CameraView
@@ -39,6 +43,7 @@ type Props = {
   pan: boolean
   resetView: number
   editable: boolean
+  onOperate: () => void
   onMove: (object: DragObject, x: number, z: number) => void
 }
 
@@ -46,25 +51,6 @@ const steel = '#9ca7b0',
   charcoal = '#273141',
   rail = '#657580',
   ultramarine = '#263dba'
-
-function Block({
-  at,
-  size,
-  color,
-  metal = 0.1,
-}: {
-  at: Point
-  size: Point
-  color: string
-  metal?: number
-}) {
-  return (
-    <mesh position={at} castShadow receiveShadow>
-      <boxGeometry args={size} />
-      <meshStandardMaterial color={color} metalness={metal} roughness={0.48} />
-    </mesh>
-  )
-}
 
 const Bench = memo(function Bench() {
   return (
@@ -256,6 +242,7 @@ class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean 
 
 export default function Cell({
   frame,
+  time,
   path,
   layout,
   camera,
@@ -264,11 +251,14 @@ export default function Cell({
   navigate,
   pan,
   resetView,
+  onOperate,
   onMove,
 }: Props) {
   const cameraRef = useRef<PerspectiveCamera | null>(null)
   const part = getPart(layout.partId)
   const pickup = TABLE + part.restHeight
+  const command = recording && frame.machine ? machineCommand(frame, layout, time) : null
+  const target = command?.target
   const drag = useRef<{
     id: number
     object: DragObject
@@ -306,11 +296,21 @@ export default function Cell({
       (!recording && !editable)
     )
       return
-    const p = project(e, pickup),
-      rim = project(e, TABLE + 0.08)
+    if (target && !frame.machine?.onHandle) {
+      const hit = project(e, target[1])
+      if (hit && Math.hypot(hit.x - target[0], hit.z - target[2]) < 0.044) {
+        e.stopPropagation()
+        onOperate()
+        return
+      }
+    }
+    const guidePlane = frame.machine?.onHandle ? handlePosition(frame.machine.door)[1] : pickup
+    const rimHeight = TABLE + (frame.machine ? TRAY_HEIGHT : 0.08)
+    const p = project(e, recording ? guidePlane : pickup),
+      rim = project(e, rimHeight)
     if (!p || !rim) return
     if (recording) {
-      drag.current = { id: e.pointerId, object: 'tool', dx: 0, dz: 0, plane: pickup }
+      drag.current = { id: e.pointerId, object: 'tool', dx: 0, dz: 0, plane: guidePlane }
       onMove('tool', p.x, p.z)
     } else if (Math.hypot(p.x - layout.part[0], p.z - layout.part[1]) < 0.088) {
       drag.current = {
@@ -320,13 +320,16 @@ export default function Cell({
         dz: layout.part[1] - p.z,
         plane: pickup,
       }
-    } else if (Math.abs(rim.x - layout.bin[0]) < 0.15 && Math.abs(rim.z - layout.bin[1]) < 0.12) {
+    } else if (
+      Math.abs(rim.x - layout.bin[0]) < (frame.machine ? 0.08 : 0.15) &&
+      Math.abs(rim.z - layout.bin[1]) < 0.12
+    ) {
       drag.current = {
         id: e.pointerId,
         object: 'bin',
         dx: layout.bin[0] - rim.x,
         dz: layout.bin[1] - rim.z,
-        plane: TABLE + 0.08,
+        plane: rimHeight,
       }
     } else return
     e.stopPropagation()
@@ -363,6 +366,7 @@ export default function Cell({
           <color attach="background" args={['#dfe3e6']} />
           <fog attach="fog" args={['#e1e4e6', 3.3, 9]} />
           <CameraRig
+            machine={layout.scene === 'machine'}
             pan={pan}
             resetView={resetView}
             view={camera}
@@ -376,9 +380,15 @@ export default function Cell({
             <meshStandardMaterial color="#ced3d5" roughness={0.85} />
           </mesh>
           <gridHelper args={[16, 64, '#acb8c2', '#bac3ca']} position={[0, 0.002, 0]} />
-          <Bench />
+          {frame.machine ? (
+            <MachineStation frame={frame} time={time} bin={layout.bin} />
+          ) : (
+            <>
+              <Bench />
+              <Crate x={layout.bin[0]} z={layout.bin[1]} />
+            </>
+          )}
           {path && <ToolPath frames={path} />}
-          <Crate x={layout.bin[0]} z={layout.bin[1]} />
           <group position={frame.part} rotation={[0, frame.partYaw, 0]}>
             {part.url ? (
               <Suspense fallback={null}>
@@ -396,10 +406,15 @@ export default function Cell({
             yaw={frame.yaw}
             contactHalfWidth={frame.holding ? part.gripHalfWidth : undefined}
           />
-          {recording && camera === 'cell' && (
+          {recording && camera === 'cell' && (!frame.machine || target) && (
             <mesh
-              position={[frame.tip[0], TABLE + 0.005, frame.tip[2]]}
+              position={
+                target
+                  ? [target[0], target[1] + 0.002, target[2]]
+                  : [frame.tip[0], TABLE + 0.005, frame.tip[2]]
+              }
               rotation={[-Math.PI / 2, 0, 0]}
+              renderOrder={2}
             >
               <ringGeometry args={[0.032, 0.036, 36]} />
               <meshBasicMaterial color="#131396" depthTest={false} />

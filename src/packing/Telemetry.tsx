@@ -121,7 +121,18 @@ export default function Telemetry({
         </div>
         <div>
           <dt>Part</dt>
-          <dd>{frame.holding ? 'Held' : frame.packed ? 'Packed' : 'Free'}</dd>
+          <dd>
+            {frame.holding
+              ? 'Held'
+              : frame.machine?.step === 'done'
+                ? 'Unloaded'
+                : frame.machine &&
+                    ['close', 'start', 'running', 'reopen', 'retrieve'].includes(frame.machine.step)
+                  ? 'In chamber'
+                  : frame.packed
+                    ? 'Packed'
+                    : 'Free'}
+          </dd>
         </div>
       </dl>
     </section>

@@ -8,6 +8,7 @@ export type CameraView = 'cell' | 'torso' | 'wrist'
 type Bookmark = { eye: Vector3; target: Vector3; recording: boolean; resetView: number }
 
 export default function CameraRig({
+  machine,
   view,
   frame,
   recording,
@@ -15,6 +16,7 @@ export default function CameraRig({
   pan,
   cameraRef,
 }: {
+  machine: boolean
   view: CameraView
   frame: Frame
   pan: boolean
@@ -29,11 +31,19 @@ export default function CameraRig({
   useLayoutEffect(() => {
     cameraRef.current = cam
     if (view !== 'cell') return
-    const target = recording ? new Vector3(-0.1, 0.92, 0.03) : new Vector3(-0.21, 0.75, -0.04)
-    const direction = recording ? new Vector3(-0.6, 1.65, 1.52) : new Vector3(-1.18, 0.7, 2.45)
+    const target = machine
+      ? new Vector3(-0.015, recording ? 0.91 : 1.13, recording ? 0.015 : -0.09)
+      : recording
+        ? new Vector3(-0.1, 0.92, 0.03)
+        : new Vector3(-0.21, 0.75, -0.04)
+    const direction = machine
+      ? new Vector3(-0.69, recording ? 2.3 : 1.16, 2.1)
+      : recording
+        ? new Vector3(-0.6, 1.65, 1.52)
+        : new Vector3(-1.18, 0.7, 2.45)
     const span = Math.max(
-      recording ? 0.72 : 1.87,
-      (recording ? 1.32 : 1.86) / (size.width / size.height),
+      machine ? (recording ? 0.48 : 1.08) : recording ? 0.72 : 1.87,
+      (machine ? 1.08 : recording ? 1.32 : 1.86) / (size.width / size.height),
     )
     cam.fov = 34
     cam.up.set(0, 1, 0)
@@ -72,7 +82,7 @@ export default function CameraRig({
       controlsRef.current = null
       controls.dispose()
     }
-  }, [cam, cameraRef, gl, view, size.width, size.height, recording, resetView, invalidate])
+  }, [cam, cameraRef, gl, view, size.width, size.height, recording, resetView, invalidate, machine])
 
   useLayoutEffect(() => {
     const controls = controlsRef.current
