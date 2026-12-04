@@ -1,0 +1,383 @@
+import {
+  Component,
+  memo,
+  useMemo,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type PointerEvent,
+} from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
+import { Line } from '@react-three/drei'
+import {
+  ExtrudeGeometry,
+  Path,
+  PerspectiveCamera,
+  Plane,
+  PMREMGenerator,
+  Raycaster,
+  Shape,
+  Vector2,
+  Vector3,
+} from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { PackingRobot } from './PackingRobot'
+import { PICK, TABLE, rotate, type Frame, type Layout, type Point } from './model'
+
+type CameraView = 'cell' | 'wrist'
+type DragObject = 'part' | 'bin' | 'tool'
+type Props = {
+  frame: Frame
+  path?: Frame[]
+  layout: Layout
+  camera: CameraView
+  recording: boolean
+  editable: boolean
+  onMove: (object: DragObject, x: number, z: number) => void
+}
+
+const steel = '#9ca7b0',
+  charcoal = '#273141',
+  rail = '#657580',
+  ultramarine = '#263dba'
+
+function Block({
+  at,
+  size,
+  color,
+  metal = 0.1,
+}: {
+  at: Point
+  size: Point
+  color: string
+  metal?: number
+}) {
+  return (
+    <mesh position={at} castShadow receiveShadow>
+      <boxGeometry args={size} />
+      <meshStandardMaterial color={color} metalness={metal} roughness={0.48} />
+    </mesh>
+  )
+}
+
+const Bench = memo(function Bench() {
+  return (
+    <group>
+      <Block at={[0.2, 0.784, 0.04]} size={[0.48, 0.072, 0.54]} color="#bdc6c6" metal={0.4} />
+      <Block at={[-0.5, 0.775, 0.04]} size={[0.93, 0.061, 0.5]} color={charcoal} />
+      {[-0.211, 0.291].map((z) => (
+        <group key={z}>
+          <Block at={[-0.496, 0.77, z]} size={[0.96, 0.085, 0.022]} color={steel} metal={0.64} />
+          <Block at={[-0.496, 0.77, z + 0.001]} size={[0.96, 0.012, 0.024]} color={rail} />
+        </group>
+      ))}
+      {Array.from({ length: 28 }, (_, i) => (
+        <mesh
+          key={i}
+          position={[-0.949 + i * 0.033, 0.805, 0.04]}
+          rotation={[Math.PI / 2, 0, 0]}
+          castShadow
+          receiveShadow
+        >
+          <cylinderGeometry args={[0.015, 0.015, 0.48, 16]} />
+          <meshStandardMaterial
+            color={i % 3 === 0 ? '#88969e' : '#a2afb4'}
+            metalness={0.64}
+            roughness={0.38}
+          />
+        </mesh>
+      ))}
+      {[-0.875, -0.096, 0.38].map((x) => (
+        <group key={x}>
+          {[-0.155, 0.235].map((z) => (
+            <group key={z}>
+              <Block at={[x, 0.395, z]} size={[0.045, 0.7, 0.045]} color={steel} metal={0.53} />
+              <Block at={[x, 0.39, z + 0.023]} size={[0.007, 0.68, 0.002]} color={rail} />
+              <Block at={[x, 0.031, z]} size={[0.076, 0.05, 0.076]} color={charcoal} />
+            </group>
+          ))}
+          <Block at={[x, 0.247, 0.04]} size={[0.038, 0.044, 0.41]} color={steel} metal={0.5} />
+        </group>
+      ))}
+      <Block at={[-0.25, 0.243, -0.155]} size={[1.28, 0.041, 0.038]} color={steel} metal={0.5} />
+      <Block at={[-0.79, 0.655, 0.22]} size={[0.204, 0.136, 0.135]} color={charcoal} />
+      <Block at={[-0.79, 0.66, 0.29]} size={[0.182, 0.11, 0.008]} color="#c9d0ce" />
+      <Block at={[-0.807, 0.661, 0.3]} size={[0.058, 0.04, 0.009]} color="#23313c" />
+      <mesh position={[-0.738, 0.663, 0.307]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.013, 0.013, 0.014, 20]} />
+        <meshStandardMaterial color="#dc5227" />
+      </mesh>
+    </group>
+  )
+})
+
+function makeBracket() {
+  const shape = new Shape()
+  shape.moveTo(-0.027, -0.066)
+  shape.lineTo(0.027, -0.066)
+  shape.lineTo(0.034, -0.055)
+  shape.lineTo(0.034, -0.033)
+  shape.lineTo(0.018, -0.025)
+  shape.lineTo(0.018, 0.028)
+  shape.lineTo(0.03, 0.035)
+  shape.lineTo(0.03, 0.061)
+  shape.lineTo(0.024, 0.068)
+  shape.lineTo(-0.024, 0.068)
+  shape.lineTo(-0.03, 0.061)
+  shape.lineTo(-0.03, 0.035)
+  shape.lineTo(-0.018, 0.028)
+  shape.lineTo(-0.018, -0.025)
+  shape.lineTo(-0.034, -0.033)
+  shape.lineTo(-0.034, -0.055)
+  shape.closePath()
+  for (const z of [-0.047, 0.05]) {
+    const hole = new Path()
+    hole.absarc(0, z, 0.011, 0, Math.PI * 2, true)
+    shape.holes.push(hole)
+  }
+  const geo = new ExtrudeGeometry(shape, {
+    depth: 0.034,
+    bevelSize: 0.0015,
+    bevelThickness: 0.0015,
+    bevelSegments: 2,
+  })
+  geo.rotateX(-Math.PI / 2)
+  geo.translate(0, -0.024, 0)
+  return geo
+}
+const bracket = makeBracket()
+
+const ToolPath = memo(function ToolPath({ frames }: { frames: Frame[] }) {
+  const points = useMemo(() => frames.map((f) => f.tip), [frames])
+  return (
+    <Line
+      points={points}
+      color="#242590"
+      lineWidth={1.4}
+      transparent
+      opacity={0.67}
+      depthWrite={false}
+    />
+  )
+})
+
+const Crate = memo(function Crate({ x, z }: { x: number; z: number }) {
+  return (
+    <group position={[x, TABLE, z]}>
+      <Block at={[0, 0.007, 0]} size={[0.27, 0.014, 0.2]} color={ultramarine} />
+      {[-1, 1].map((s) => (
+        <group key={s}>
+          <Block at={[0, 0.054, s * 0.1]} size={[0.28, 0.102, 0.009]} color={ultramarine} />
+          <Block at={[0, 0.107, s * 0.1]} size={[0.291, 0.012, 0.017]} color="#4458c9" />
+          <Block at={[s * 0.136, 0.054, 0]} size={[0.009, 0.102, 0.202]} color={ultramarine} />
+          <Block at={[s * 0.138, 0.107, 0]} size={[0.017, 0.012, 0.214]} color="#4458c9" />
+          {[-0.104, -0.061, 0, 0.061, 0.104].map((a) => (
+            <Block key={a} at={[a, 0.05, s * 0.106]} size={[0.005, 0.09, 0.006]} color="#344ab6" />
+          ))}
+          <Block at={[0, 0.08, s * 0.107]} size={[0.068, 0.014, 0.003]} color="#182762" />
+        </group>
+      ))}
+    </group>
+  )
+})
+
+function Lighting() {
+  const { gl, scene } = useThree()
+  useLayoutEffect(() => {
+    const room = new RoomEnvironment()
+    const generator = new PMREMGenerator(gl)
+    const result = generator.fromScene(room, 0.035)
+    scene.environment = result.texture
+    scene.environmentIntensity = 0.65
+    room.dispose()
+    generator.dispose()
+    return () => {
+      scene.environment = null
+      result.dispose()
+    }
+  }, [gl, scene])
+  return (
+    <>
+      <hemisphereLight args={['#f5f8ff', '#a2a3a2', 1.15]} />
+      <directionalLight
+        position={[-2.8, 4, 2.4]}
+        intensity={2.2}
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-normalBias={0.002}
+        shadow-camera-left={-2}
+        shadow-camera-right={2}
+        shadow-camera-top={2}
+        shadow-camera-bottom={-2}
+        shadow-camera-near={0.1}
+        shadow-camera-far={10}
+      />
+    </>
+  )
+}
+
+function CameraRig({
+  view,
+  frame,
+  recording,
+  cameraRef,
+}: {
+  view: CameraView
+  frame: Frame
+  recording: boolean
+  cameraRef: React.RefObject<PerspectiveCamera | null>
+}) {
+  const { camera, size, invalidate } = useThree()
+  useLayoutEffect(() => {
+    const cam = camera as PerspectiveCamera
+    cameraRef.current = cam
+    if (view === 'wrist') {
+      const [x, y, z] = frame.tip
+      const [dx, dz] = rotate([0, 0.085], frame.yaw)
+      const [ux, uz] = rotate([0, -1], frame.yaw)
+      cam.up.set(ux, 0, uz)
+      cam.position.set(x + dx, y + 0.092, z + dz)
+      cam.lookAt(x, y - 0.012, z)
+      cam.fov = 74
+    } else {
+      cam.up.set(0, 1, 0)
+      const target = recording ? new Vector3(-0.1, 0.92, 0.03) : new Vector3(-0.21, 0.75, -0.04)
+      const direction = recording ? new Vector3(-0.6, 1.65, 1.52) : new Vector3(-1.18, 0.7, 2.45)
+      const span = recording ? 0.72 : 1.87
+      cam.fov = 34
+      const distance =
+        Math.max(span, (recording ? 1.32 : 1.86) / (size.width / size.height)) /
+        (2 * Math.tan((cam.fov * Math.PI) / 360))
+      cam.position.copy(target).addScaledVector(direction.normalize(), distance)
+      cam.lookAt(target)
+    }
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld()
+    invalidate()
+  }, [camera, view, view === 'wrist' ? frame : null, recording, size, cameraRef, invalidate])
+  return null
+}
+
+class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean }> {
+  state = { error: false }
+  static getDerivedStateFromError() {
+    return { error: true }
+  }
+  render() {
+    return this.state.error ? (
+      <p className="scene-error">
+        The 3D view needs WebGL. Enable graphics acceleration to explore the cell. Grasp comparison
+        is available below.
+      </p>
+    ) : (
+      this.props.children
+    )
+  }
+}
+
+export default function Cell({ frame, path, layout, camera, recording, editable, onMove }: Props) {
+  const cameraRef = useRef<PerspectiveCamera | null>(null)
+  const drag = useRef<{ object: DragObject; dx: number; dz: number; plane: number } | null>(null)
+  const project = (e: PointerEvent<HTMLDivElement>, height: number) => {
+    const rect = e.currentTarget.getBoundingClientRect(),
+      cam = cameraRef.current
+    if (!cam) return null
+    const ray = new Raycaster()
+    ray.setFromCamera(
+      new Vector2(
+        (2 * (e.clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (e.clientY - rect.top)) / rect.height,
+      ),
+      cam,
+    )
+    return ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -height), new Vector3())
+  }
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || camera !== 'cell' || (!recording && !editable)) return
+    const p = project(e, PICK),
+      rim = project(e, TABLE + 0.08)
+    if (!p || !rim) return
+    if (recording) {
+      drag.current = { object: 'tool', dx: 0, dz: 0, plane: PICK }
+      onMove('tool', p.x, p.z)
+    } else if (Math.hypot(p.x - layout.part[0], p.z - layout.part[1]) < 0.088) {
+      drag.current = {
+        object: 'part',
+        dx: layout.part[0] - p.x,
+        dz: layout.part[1] - p.z,
+        plane: PICK,
+      }
+    } else if (Math.abs(rim.x - layout.bin[0]) < 0.15 && Math.abs(rim.z - layout.bin[1]) < 0.12) {
+      drag.current = {
+        object: 'bin',
+        dx: layout.bin[0] - rim.x,
+        dz: layout.bin[1] - rim.z,
+        plane: TABLE + 0.08,
+      }
+    } else return
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  return (
+    <div
+      className={'cell-canvas ' + (recording ? 'teaching' : '')}
+      onPointerDown={down}
+      onPointerMove={(e) => {
+        if (!drag.current) return
+        const { object, dx, dz, plane } = drag.current,
+          p = project(e, plane)
+        if (p) onMove(object, p.x + dx, p.z + dz)
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null
+      }}
+      onPointerUp={() => {
+        drag.current = null
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+      }}
+    >
+      <SceneBoundary>
+        <Canvas
+          frameloop="demand"
+          shadows
+          dpr={[1, 1.75]}
+          camera={{ near: 0.009, far: 35 }}
+          gl={{ antialias: true, alpha: false }}
+        >
+          <color attach="background" args={['#dfe3e6']} />
+          <fog attach="fog" args={['#e1e4e6', 3.3, 9]} />
+          <CameraRig view={camera} frame={frame} recording={recording} cameraRef={cameraRef} />
+          <Lighting />
+          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+            <planeGeometry args={[70, 70]} />
+            <meshStandardMaterial color="#ced3d5" roughness={0.85} />
+          </mesh>
+          <gridHelper args={[16, 64, '#acb8c2', '#bac3ca']} position={[0, 0.002, 0]} />
+          <Bench />
+          {path && <ToolPath frames={path} />}
+          <Crate x={layout.bin[0]} z={layout.bin[1]} />
+          <mesh
+            geometry={bracket}
+            position={frame.part}
+            rotation={[0, frame.partYaw, 0]}
+            castShadow
+            receiveShadow
+          >
+            <meshStandardMaterial color="#f36a24" roughness={0.42} metalness={0.14} />
+          </mesh>
+          <PackingRobot tip={frame.tip} closed={frame.closed} yaw={frame.yaw} />
+          {recording && camera === 'cell' && (
+            <mesh
+              position={[frame.tip[0], TABLE + 0.005, frame.tip[2]]}
+              rotation={[-Math.PI / 2, 0, 0]}
+            >
+              <ringGeometry args={[0.032, 0.036, 36]} />
+              <meshBasicMaterial color="#131396" depthTest={false} />
+            </mesh>
+          )}
+        </Canvas>
+      </SceneBoundary>
+    </div>
+  )
+}
