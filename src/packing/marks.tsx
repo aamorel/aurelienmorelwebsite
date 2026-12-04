@@ -7,11 +7,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M3 16v-6l6-6 4 4-6 6v3m14-1v-6l-6-6-3 3m6 11v-4l-3-3M2 21h7m6 0h7" />
     </>
   ),
-  cell: (
-    <>
-      <path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10" />
-    </>
-  ),
   camera: (
     <>
       <path d="M3 7h12v11H3zM15 10l6-3v11l-6-3z" />

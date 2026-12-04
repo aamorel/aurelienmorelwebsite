@@ -27,6 +27,11 @@ import Comparison from './Comparison'
 import { Icon } from './marks'
 
 const Cell = lazy(() => import('./Cell'))
+const cameraViews: { view: CameraView; label: string }[] = [
+  { view: 'cell', label: 'Cell view' },
+  { view: 'torso', label: 'Torso camera' },
+  { view: 'wrist', label: 'Wrist camera' },
+]
 const seconds = (v: number) => v.toFixed(1) + ' s'
 const Trace = memo(function Trace({ take }: { take: Take }) {
   const total = duration(take)
@@ -261,22 +266,20 @@ export default function App() {
       </header>
       <main>
         <div className="title-row">
-          <div>
-            <div className="eyebrow">
-              <span className="swatches" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>{' '}
-              [ Robotics prototype ]
-            </div>
-            <h1>{tab === 'workcell' ? 'Packing cell' : 'Grasp comparison'}</h1>
-            <p>
-              {tab === 'workcell'
-                ? 'Guide a G1-style manipulator through a pick-and-place cycle.'
-                : 'Compare two gripper poses at contact, in world or part coordinates.'}
-            </p>
+          <div className="eyebrow">
+            <span className="swatches" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>{' '}
+            [ Robotics prototype ]
           </div>
+          <h1>{tab === 'workcell' ? 'Packing cell' : 'Grasp comparison'}</h1>
+          <p>
+            {tab === 'workcell'
+              ? 'Guide a G1-style manipulator through a pick-and-place cycle.'
+              : 'Compare two gripper poses at contact, in world or part coordinates.'}
+          </p>
           <button
             className={'primary record-button ' + (recording ? 'is-recording' : '')}
             onClick={recording ? finish : start}
@@ -295,26 +298,18 @@ export default function App() {
                   <i className="square" />
                   Cell monitor
                 </h2>
-                <div className="segments">
-                  <button aria-pressed={camera === 'cell'} onClick={() => setCamera('cell')}>
-                    <Icon name="cell" size={15} />
-                    Cell view
-                  </button>
-                  <button
-                    disabled={recording}
-                    aria-pressed={camera === 'torso'}
-                    onClick={() => setCamera('torso')}
-                  >
-                    Torso camera
-                  </button>
-                  <button
-                    disabled={recording}
-                    aria-pressed={camera === 'wrist'}
-                    onClick={() => setCamera('wrist')}
-                  >
-                    <Icon name="camera" size={15} />
-                    Wrist camera
-                  </button>
+                <div className="segments" role="group" aria-label="Camera view">
+                  {cameraViews.map(({ view, label }) => (
+                    <button
+                      key={view}
+                      disabled={recording && view !== 'cell'}
+                      aria-pressed={camera === view}
+                      onClick={() => setCamera(view)}
+                    >
+                      <Icon name="camera" size={15} />
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
               <div className="viewport">
