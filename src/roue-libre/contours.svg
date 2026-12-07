@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560" fill="none" stroke="#829b73" stroke-opacity=".32" stroke-width="1">
+  <defs>
+    <path id="contour" vector-effect="non-scaling-stroke" d="M-109-81c34-61 104-68 143-41s45 73 117 86 108 69 81 118-102 50-154 78-86 90-147 86-110-57-106-116 46-65 50-113-13-61 16-98Z"/>
+    <g id="hill">
+      <use href="#contour" transform="scale(.42)"/><use href="#contour" transform="scale(.56)"/>
+      <use href="#contour" transform="scale(.71)"/><use href="#contour" transform="scale(.87)"/>
+      <use href="#contour" transform="scale(1.04)"/><use href="#contour" transform="scale(1.22)"/>
+      <use href="#contour" transform="scale(1.41)"/><use href="#contour" transform="scale(1.61)"/>
+      <use href="#contour" transform="scale(1.82)"/><use href="#contour" transform="scale(2.04)"/>
+      <use href="#contour" transform="scale(2.27)"/><use href="#contour" transform="scale(2.51)"/>
+      <use href="#contour" transform="scale(2.76)"/><use href="#contour" transform="scale(3.02)"/>
+    </g>
+  </defs>
+  <use href="#hill" transform="translate(753 45) rotate(18)"/>
+</svg>

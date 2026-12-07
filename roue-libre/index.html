@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#e3edda" />
+    <meta name="robots" content="noindex,nofollow" />
+    <meta
+      name="description"
+      content="Une balade dans le moyeu du vélo d’Adélie, pour écouter la roue libre et comprendre ce que son cliquetis coûte en énergie."
+    />
+    <link rel="icon" type="image/svg+xml" href="/src/roue-libre/roue.svg" />
+    <link rel="stylesheet" href="/src/roue-libre/page.css" />
+    <title>La Roue Libre d’Adélie</title>
+  </head>
+  <body>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <header class="masthead">
+      <div class="wrap masthead-inner">
+        <a class="wordmark" href="#contenu"
+          ><img src="/src/roue-libre/roue.svg" alt="" width="38" height="38" />Roue Libre</a
+        >
+        <nav aria-label="Dans cette page">
+          <a href="#plaisir">Le plaisir</a>
+          <a href="#mecanique">La mécanique</a>
+          <a href="#energie">L’énergie</a>
+        </nav>
+        <div class="signature">
+          <span class="portrait"
+            ><img src="/src/roue-libre/adelie.webp" alt="" width="384" height="384"
+          /></span>
+          Adélie
+        </div>
+      </div>
+    </header>
+    <main id="contenu">
+      <section class="cover" aria-labelledby="titre">
+        <div class="wrap cover-inner">
+          <div class="intro">
+            <p class="eyebrow">Carnet de vélo</p>
+            <h1 id="titre">La Roue Libre <em>d’Adélie</em></h1>
+            <p class="lede">
+              Les pédales s’arrêtent, le vélo file et la roue arrière se met à chanter. Pourquoi
+              aime-t-on tant ce petit bruit&nbsp;? Et que coûte-t-il à nos jambes&nbsp;?
+            </p>
+            <div class="listening">
+              <audio
+                controls
+                preload="none"
+                src="/src/roue-libre/cliquetis.mp3"
+                aria-label="Simulation du cliquetis d’une roue libre"
+              ></audio>
+              <button class="listen" hidden type="button">
+                <svg aria-hidden="true" viewBox="0 0 20 20">
+                  <path
+                    class="play"
+                    d="M5.5 3.6q0-.9.8-.4l10 6.1q1 .7 0 1.4l-10 6.1q-.8.5-.8-.4Z"
+                  />
+                  <path class="stop" d="M4 4h12v12H4z" />
+                </svg>
+                <span>Écouter le cliquetis</span>
+              </button>
+              <span class="sound-caption">
+                <svg
+                  viewBox="0 0 98 22"
+                  width="98"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2 10v2m4-6v10m4-12v14m4-16v18m4-13v8m4-10v12m4-15v18m4-13v8m4-11v14m4-16v18m4-13v8m4-10v12m4-13v14m4-11v8m4-10v12m4-9v6m4-8v10m4-8v6m4-7v8m4-6v4m4-5v6m4-5v4m4-3v2m4-2v2"
+                  />
+                </svg>
+                Son simulé · 5 s
+              </span>
+            </div>
+          </div>
+          <figure class="snapshot">
+            <img
+              class="bike"
+              src="/src/roue-libre/velo.jpg"
+              alt="Vélo de route vert pâle dans l’herbe, au pied d’une éolienne."
+              width="415"
+              height="739"
+            />
+            <figcaption>Le vélo d’Adélie <span class="swatch">Vert matcha</span></figcaption>
+          </figure>
+        </div>
+      </section>
+      <div class="wrap notes">
+        <section id="plaisir" aria-labelledby="titre-plaisir">
+          <svg class="note-icon" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M4 22v4m5-10v16m5-20v24m5-17v10m5-23v36m5-27v18m5-22v26m5-18v10m5-7v4" />
+          </svg>
+          <h2 id="titre-plaisir">Le plaisir du son</h2>
+          <p>
+            Pour certains cyclistes, ce bourdonnement en descente évoque le plaisir de filer sans
+            donner un seul coup de pédale. Chaque moyeu a son timbre. On finit parfois par
+            reconnaître le vélo d’un ami à l’oreille.
+          </p>
+          <p>
+            En groupe, ce son donne aussi un repère. On entend le moment où la personne devant soi
+            arrête de pédaler.
+          </p>
+        </section>
+        <section id="mecanique" aria-labelledby="titre-mecanique">
+          <svg class="note-icon" viewBox="0 0 48 48" aria-hidden="true">
+            <path
+              d="m21 5 6 0 1 5 4 2 4-3 4 4-3 4 2 4 5 1v5l-5 1-2 4 3 4-4 4-4-3-4 2-1 5h-6l-1-5-4-2-4 3-4-4 3-4-2-4-5-1v-5l5-1 2-4-3-4 4-4 4 3 4-2z"
+            />
+            <circle cx="24" cy="24" r="8" />
+          </svg>
+          <h2 id="titre-mecanique">D’où vient le clic&nbsp;?</h2>
+          <p>
+            Dans un moyeu à cliquets, de petits ressorts poussent des pièces métalliques contre une
+            couronne dentée. Quand on arrête de pédaler, la roue tourne encore. Chaque cliquet
+            glisse sur une dent et retombe avec un clic.
+          </p>
+          <p>
+            À la reprise du pédalage, les cliquets prennent appui sur les dents. La chaîne entraîne
+            alors la roue et le cliquetis cesse.
+          </p>
+        </section>
+        <section id="energie" aria-labelledby="titre-energie">
+          <svg class="note-icon" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M28 4 10 27h13l-3 17 19-25H25z" />
+          </svg>
+          <h2 id="titre-energie">Et les watts&nbsp;?</h2>
+          <p>
+            En roue libre, le vélo puise dans son élan. Les frottements dissipent un peu d’énergie
+            en chaleur et une infime partie devient du son. Le moyeu peut résonner fort avec très
+            peu d’énergie.
+          </p>
+          <p>
+            Le volume seul ne permet donc pas de déduire les pertes. Quand on appuie sur les
+            pédales, le mécanisme est en prise et transmet l’effort à la roue.
+          </p>
+        </section>
+      </div>
+    </main>
+    <footer class="wrap">
+      <a href="/">Le site d’Aurélien Morel</a>
+      <a
+        href="https://help.huntbikewheels.com/en/support/solutions/articles/43000490666-freehub-noise"
+        hreflang="en"
+        >Le bruit du moyeu chez HUNT <span lang="en">(EN)</span></a
+      >
+    </footer>
+    <script type="module" src="/src/roue-libre/player.ts"></script>
+  </body>
+</html>

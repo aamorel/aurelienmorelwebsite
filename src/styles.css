@@ -1485,6 +1485,14 @@ nav a[aria-current]::after {
 .hobbies-body {
   min-height: 0;
 }
+.cycling-note-link {
+  display: block;
+  margin-top: 12px;
+  color: var(--green);
+  font: italic 0.875rem/1.4 var(--serif);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 @media (min-width: 761px) {
   .workbench-layout {
     --hobbies-width: 32px;
