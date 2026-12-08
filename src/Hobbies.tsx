@@ -88,9 +88,6 @@ export default memo(function Hobbies({
             ))}
           </ul>
         </div>
-        <a className="cycling-note-link" href="/roue-libre" lang="fr">
-          La Roue Libre
-        </a>
       </div>
     </section>
   )
